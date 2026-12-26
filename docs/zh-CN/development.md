@@ -8,7 +8,9 @@
 - [核心架构设计原则](#核心架构设计原则)
 - [代码库目录结构与模块说明](#代码库目录结构与模块说明)
   - [检索引擎核心库 (src/engine)](#检索引擎核心库-srcengine)
-  - [桌面图形界面 (src/ui)](#桌面图形界面-srcui)
+  - [两个版本共用的部分 (src/app)](#两个版本共用的部分-srcapp)
+  - [GPUI 桌面界面 (src/ui)](#gpui-桌面界面-srcui)
+  - [nsh 桌面界面 (crates/dowse-nsh)](#nsh-桌面界面-cratesdowse-nsh)
   - [命令行交互端 (src/cli)](#命令行交互端-srccli)
   - [进程间通信 (src/ipc)](#进程间通信-srcipc)
   - [系统诊断与指标 (src/diagnostics)](#系统诊断与指标-srcdiagnostics)
@@ -29,6 +31,9 @@ cargo build --release
 
 # 针对目标代码仓库直接运行本地开发版本
 cargo run --release -- path/to/repo path/to/folder-of-repos
+
+# 运行 nsh 版
+cargo run --release -p dowse-nsh -- path/to/repo
 ```
 
 ---
@@ -37,10 +42,11 @@ cargo run --release -- path/to/repo path/to/folder-of-repos
 
 dowse 采用无头（Headless）核心引擎与硬件加速 UI 表现层完全解耦的设计架构：
 
-- **引擎层零 UI 依赖**：`src/engine/` 完全不依赖 GPUI 或任何窗口渲染组件，可作为独立的 Rust 库直接编译、单测或被其他工具链集成。
+- **引擎层零 UI 依赖**：`src/engine/` 完全不依赖 GPUI 或任何窗口渲染组件，可作为独立的 Rust 库直接编译、单测或被其他工具链集成。除 `src/ui/` 外，其余代码都可以用 `--no-default-features` 编译。
+- **一个库，两个版本**：在 [nsh 实验](nsh-edition.md)期间，GPUI 界面是 `dowse` crate 的 `gpui` feature（默认开启），nsh 界面则是独立的 `dowse-nsh` crate，它依赖不带该 feature 的 `dowse`。两套界面互不知晓。新功能要在两边都实现；与界面框架无关的代码应放在 `src/app/` 或 `src/engine/`。
 - **单实例 Socket IPC 通信**：无论用户启动桌面图形界面，还是在不同终端中频繁调用 CLI 命令，所有进程均通过本地 Socket 复用同一个主进程，实现常驻内存的热索引共享。
 - **Rayon 线程池分块并行**：对候选文件的磁盘读取与逐行正则匹配完全基于 Rayon 工作窃取线程池实现，充分释放多核 CPU 算力。
-- **GPU 硬件加速渲染**：图形界面基于 Zed 开源的 GPUI 渲染框架，文本排版与 UI 布局直接交由 GPU 完成渲染，确保极低帧延迟与极致流畅的操作体验。
+- **GPU 硬件加速渲染**：GPUI 版的图形界面基于 Zed 开源的 GPUI 渲染框架，文本排版与 UI 布局直接交由 GPU 完成渲染，确保极低帧延迟与极致流畅的操作体验。
 
 ---
 
@@ -77,11 +83,23 @@ dowse 采用无头（Headless）核心引擎与硬件加速 UI 表现层完全�
   - `release.rs`：解析 GitHub Release 的清单与发布产物元数据。
   - `client.rs`：向 GitHub API 发送更新查询请求。
   - `state.rs`：管理更新状态、版本跳过偏好持久化（`update.json`）。
+  - `invitation.rs`：GPUI 版是否继续邀请试用 nsh 版（`nsh-invitation.json`）。
   - `install.rs`：下载发行包、核对 SHA-256 签名并在本地执行原子二进制热替换。
 
 ---
 
-### 桌面图形界面 (`src/ui/`)
+### 两个版本共用的部分 (`src/app/`)
+
+与界面框架无关的桌面应用逻辑：
+
+- `editor.rs`：外部编辑器探测与跳转 URI 格式化（`code -g {file}:{line}`）。
+- `format.rs`：数量、大小、耗时与时间的文字表述。
+- `fuzzy.rs`：命令面板使用的模糊匹配算法。
+- `shell.rs`：Windows 资源管理器右键菜单的注册表操作。
+
+---
+
+### GPUI 桌面界面 (`src/ui/`)
 
 基于 [GPUI Kit](https://gpui-kit.com) 构建的现代化桌面界面：
 
@@ -101,6 +119,21 @@ dowse 采用无头（Headless）核心引擎与硬件加速 UI 表现层完全�
 - `updates.rs`：新版本可用通知横幅与安装重启交互弹窗。
 - `devtools.rs`：开发者诊断窗口（实时日志流、核心性能指标、查询耗时追踪）。
 - `remote.rs`：接收来自外部 CLI 的 IPC 请求并桥接至界面状态。
+
+---
+
+### nsh 桌面界面 (`crates/dowse-nsh/`)
+
+用 [nsh](https://nsh.dev) 实现的同一套界面。状态与视图分离，且只有单向依赖：视图读取并调用状态，状态不知道任何视图。
+
+- `src/entity.rs`：视图之外的共享状态，包括实体、变更通知与任务。命名沿用 GPUI，便于与 `src/ui/` 对照。
+- `src/state/`：应用的数据与行为，与 `src/ui/` 的模块一一对应。
+- `src/views/`：窗口显示的内容，每个模块对应窗口的一个部分。
+- `src/ui/`：在 nsh 无样式控件之上定义的外观。
+- `src/system.rs`：剪贴板、文件对话框、启动其他程序与退出。
+- `tests/flows.rs`：不需要显示器，通过真实视图模拟用户在窗口中的操作。
+
+nsh 的各个 crate 版本必须一致，升级时请在 `Cargo.toml` 中一起修改。淘汰 GPUI 版时，删除 `src/ui/`、`src/main.rs` 和 `gpui` feature；淘汰 nsh 版时，删除这个 crate。
 
 ---
 
@@ -131,9 +164,6 @@ dowse 采用无头（Headless）核心引擎与硬件加速 UI 表现层完全�
 
 - `src/launch.rs`：进程无缝交接逻辑，用于自动更新后的静默重启。
 - `src/bin/dowse-cli.rs`：Windows 专属控制台可执行文件入口，安装为 `dowse.com`。
-- `src/shell.rs`：Windows 资源管理器右键菜单注册表交互。
-- `src/editor.rs`：外部编辑器探测与跳转 URI 格式化（`code -g {file}:{line}`）。
-- `src/fuzzy.rs`：命令面板专用的模糊字符串比对算法。
 - `packaging/`：各平台打包元数据（macOS `Info.plist`、应用图标、Windows 资源文件）。
 
 ---
@@ -144,10 +174,12 @@ dowse 采用无头（Headless）核心引擎与硬件加速 UI 表现层完全�
 
 ```bash
 cargo test
+cargo test -p dowse-nsh
 ```
 
 - **隔离的内存与临时索引测试**：引擎单元测试通过 `tempfile` 在独立的系统临时目录中构建真实的 Git 仓库与 tgrep Trigram 索引，完整验证端到端检索行为且不产生任何环境副作用。
 - **GPUI 界面集成测试**：位于 `src/ui/history/tests.rs` 与 `src/ui/preview/tests.rs`，利用 GPUI 提供的虚拟测试运行器验证历史导航与编辑器交互。
+- **nsh 版测试**：状态层在 nsh 引擎上测试，时钟由测试推进；`tests/flows.rs` 通过标签和文字无头驱动整个窗口。
 - **依赖真实网络的测试**：两个依赖外部网络的测试用于验证与 GitHub Releases 接口的通讯与安装逻辑，默认跳过，需要时显式执行：
   ```bash
   cargo test -- --ignored
@@ -171,7 +203,7 @@ cargo run --release --example bench -- <代码仓库路径> [查询词...]
 
 dowse 采用 GitHub Actions 实现多平台自动化编译、打包与发布：
 
-1. 修改 `Cargo.toml` 中的版本号。
+1. 修改 `Cargo.toml` 与 `crates/dowse-nsh/Cargo.toml` 中的版本号；两者不一致时流水线会停止。
 2. 提交代码并推送对应的 Git Tag：
    ```bash
    git tag v1.2.1
@@ -179,6 +211,7 @@ dowse 采用 GitHub Actions 实现多平台自动化编译、打包与发布：
    ```
 3. GitHub Actions 流水线（`.github/workflows/release.yml`）自动触发：
    - 在 Windows (`x86_64`)、macOS (`universal` 兼顾 Apple Silicon 与 Intel) 及 Linux (`x86_64` 与 `aarch64`) 上编译 Release 构建产物。
+   - 为相同的平台编译 nsh 版，压缩包文件名以 `-nsh` 结尾。后缀放在平台名之后，是因为 dowse 1.3 及更早版本会安装第一个文件名含 `-<platform>.` 的压缩包。
    - 在 Windows 上配对打包 `dowse.exe` 与 `dowse.com`。
    - 在 macOS 上为 `dowse.app` 完成 Ad-hoc 代码签名。
    - 生成各平台压缩包与对应的校验文件 `SHA256SUMS`。

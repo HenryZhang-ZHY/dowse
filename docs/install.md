@@ -22,6 +22,9 @@ pre-compiled release packages verified with published `SHA256SUMS` checksums:
 | **macOS 11+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | Contains universal `dowse.app`. Move to `/Applications`.                                                                                           |
 | **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | Unified binary serving as both GUI app and CLI. Requires glibc 2.35+ (Ubuntu 22.04+, Debian 12+, Fedora 36+), X11 or Wayland, and a Vulkan driver. |
 
+These are the GPUI edition's. The experimental nsh edition is in the archives ending in
+`-nsh` and has other requirements: see [The nsh Edition](nsh-edition.md).
+
 ---
 
 ## First-Launch System Security Approvals
@@ -47,7 +50,8 @@ When the "Windows protected your PC" dialog appears:
 
 ### Linux Dependencies
 
-GPUI requires Vulkan and standard windowing libraries:
+GPUI requires Vulkan and standard windowing libraries (the nsh edition needs
+[GTK 4](nsh-edition.md#requirements) instead):
 
 - **Ubuntu/Debian**: `sudo apt install libvulkan1 libasound2 libfontconfig1`
 - **Fedora**: `sudo dnf install vulkan-loader alsa-lib fontconfig`
@@ -93,7 +97,7 @@ Once daily during runtime, dowse queries the GitHub API for newer releases:
 - **Notification**: When an update is detected, a banner appears in the status bar
   displaying the new version number and release notes.
 - **Verification and In-Place Swap**: Clicking **Install** downloads the matching
-  platform archive, verifies its checksum against the official `SHA256SUMS`, verifies
+  archive of the same edition for the platform, verifies its checksum against the official `SHA256SUMS`, verifies
   that the new binary executes correctly, and atomically replaces the existing executable.
 - **Seamless Restart**: Clicking **Restart Now** re-opens all existing windows and
   search tabs in the updated version.
@@ -126,14 +130,15 @@ All state is preserved in your platform's standard user configuration directory:
 
 ### Directory Layout
 
-| File / Folder    | Contents                                                                                                                                          |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `library.json`   | Inventory of all registered repositories, assigned tags, and per-repo configurations.                                                             |
-| `settings.json`  | Persistent application settings (managed via `dowse settings`).                                                                                   |
-| `session.json`   | Window positions, open workspaces, active search tabs, and scroll offsets for session restore.                                                    |
-| `update.json`    | Cache of the latest update check results and skipped release versions.                                                                            |
-| `workspaces/`    | Default storage folder for `.dowse-workspace` files.                                                                                              |
-| `logs/dowse.log` | Active application log. Automatically rotates past 5 MB, archiving the previous log as `dowse.old.log`. Set `DOWSE_LOG=debug` for verbose output. |
+| File / Folder         | Contents                                                                                                                                          |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `library.json`        | Inventory of all registered repositories, assigned tags, and per-repo configurations.                                                             |
+| `settings.json`       | Persistent application settings (managed via `dowse settings`).                                                                                   |
+| `session.json`        | Window positions, open workspaces, active search tabs, and scroll offsets for session restore.                                                    |
+| `update.json`         | Cache of the latest update check results and skipped release versions.                                                                            |
+| `nsh-invitation.json` | Whether the GPUI edition has invited you to the nsh edition, and whether you declined.                                                            |
+| `workspaces/`         | Default storage folder for `.dowse-workspace` files.                                                                                              |
+| `logs/dowse.log`      | Active application log. Automatically rotates past 5 MB, archiving the previous log as `dowse.old.log`. Set `DOWSE_LOG=debug` for verbose output. |
 
 To isolate configuration for testing or create a fully portable installation, override
 the path via the `DOWSE_CONFIG_DIR` environment variable:
@@ -172,6 +177,18 @@ The resulting binaries are placed in `target/release/`:
   # On Windows, copy dowse-cli.exe to dowse.com beside dowse.exe
   Copy-Item target\release\dowse-cli.exe target\release\dowse.com
   ```
+
+### The nsh Edition
+
+The nsh edition is a crate of its own. It needs Rust 1.97 or later, and on Linux GTK 4's
+development files (`libgtk-4-dev` on Ubuntu and Debian, `gtk4-devel` on Fedora):
+
+```bash
+cargo build --release -p dowse-nsh
+```
+
+The program is `target/release/dowse-nsh`. On Windows, `dowse-cli.exe` goes beside it as
+`dowse.com`, and it has to be called `dowse.exe` there.
 
 ### Quick Run
 

@@ -21,8 +21,13 @@ these guides will help you get the most out of dowse.
   permissions, environment paths (`PATH`), automatic daily updates, configuration
   directory layouts, and building from source with Cargo.
 
+- **[The nsh Edition](nsh-edition.md)**  
+  The experimental edition drawn with the platform's own views, released beside the
+  GPUI edition until 26 March 2027: requirements, switching, and what decides whether
+  it replaces GPUI.
+
 - **[The Desktop App](app.md)**  
-  The complete guide to the GPUI interface. Learn how workspaces organize windows,
+  The complete guide to the interface. Learn how workspaces organize windows,
   how to manage repositories, clone from GitHub, schedule background pulls, inspect
   results in snippet or table view, use the live file preview, and configure external
   editors.
@@ -63,7 +68,7 @@ these guides will help you get the most out of dowse.
 ### Architecture and Contributing
 
 - **[Development](development.md)**  
-  Overview of the Rust codebase layout (`src/engine`, `src/ui`, `src/cli`, `src/ipc`,
+  Overview of the Rust codebase layout (`src/engine`, `src/ui`, `crates/dowse-nsh`, `src/cli`, `src/ipc`,
   `src/diagnostics`). Details unit and integration test strategies, benchmarking with
   `examples/bench.rs`, and the GitHub Actions release workflow.
 

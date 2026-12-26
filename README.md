@@ -18,7 +18,8 @@ line, in the spirit of [grep.app](https://grep.app) and GitHub code search, but 
 the clones on your own disk: the mirrors you keep on `main` and the working copies
 you develop in. [tgrep](https://github.com/microsoft/tgrep)'s trigram index is the
 engine and [GPUI](https://github.com/zed-industries/zed) (through
-[GPUI Kit](https://gpui-kit.com)) the UI.
+[GPUI Kit](https://gpui-kit.com)) the UI; until 26 March 2027 there is also an
+experimental edition [drawn by nsh](docs/nsh-edition.md).
 
 ![dowse searching 12 public repositories as the query is typed, narrowing to Rust with a facet, then showing the results as a table](docs/images/dowse-search.gif)
 
@@ -95,6 +96,10 @@ Download the pre-built archive for your platform from the
 | **macOS 11+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | Contains universal `dowse.app`. Move to `/Applications`. Link `/Applications/dowse.app/Contents/MacOS/dowse` to `PATH`. |
 | **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | Single binary for both GUI and CLI. Requires glibc 2.35+ (Ubuntu 22.04+, Debian 12+, Fedora 36+) and Vulkan drivers.    |
 
+Each release also has the experimental **nsh edition**, in archives ending in `-nsh`:
+the same app drawn with the platform's own views, which replaces the GPUI edition if
+it proves itself. See [The nsh Edition](docs/nsh-edition.md).
+
 The builds are not signed with a commercial certificate, so operating systems show
 a security prompt on first launch. See [Install and update](docs/install.md) for
 first-start instructions, environment configuration, and building from source.
@@ -107,6 +112,7 @@ Browse the complete documentation library in the [Documentation Hub](docs/README
 | ---------------------------------------------- | --------------------------------------------------------------------- |
 | [Documentation Hub](docs/README.md)            | Central table of contents, topic roadmap, and keyboard shortcuts      |
 | [Install & Update](docs/install.md)            | System requirements, installation, updates, and building from source  |
+| [The nsh Edition](docs/nsh-edition.md)         | The experimental edition: requirements, switching, and how it ends    |
 | [Desktop App](docs/app.md)                     | Workspaces, repository management, tabs, table exports, and shortcuts |
 | [Searching](docs/search.md)                    | Query syntax, boolean operators, path filters, and matching pipeline  |
 | [Indexes](docs/indexes.md)                     | Trigram index internals, storage locations, and incremental updates   |

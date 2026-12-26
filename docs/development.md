@@ -9,7 +9,9 @@ and release engineering workflows for the dowse codebase.
 - [Architecture Overview](#architecture-overview)
 - [Codebase Layout](#codebase-layout)
   - [Search Engine (src/engine)](#search-engine-srcengine)
-  - [Graphical Interface (src/ui)](#graphical-interface-srcui)
+  - [Shared by Both Editions (src/app)](#shared-by-both-editions-srcapp)
+  - [Graphical Interface, GPUI (src/ui)](#graphical-interface-gpui-srcui)
+  - [Graphical Interface, nsh (crates/dowse-nsh)](#graphical-interface-nsh-cratesdowse-nsh)
   - [Command-Line Interface (src/cli)](#command-line-interface-srccli)
   - [Inter-Process Communication (src/ipc)](#inter-process-communication-srcipc)
   - [Diagnostics and Metrics (src/diagnostics)](#diagnostics-and-metrics-srcdiagnostics)
@@ -32,6 +34,9 @@ cargo build --release
 
 # Run locally against target repositories
 cargo run --release -- path/to/repo path/to/folder-of-repos
+
+# Run the nsh edition
+cargo run --release -p dowse-nsh -- path/to/repo
 ```
 
 ---
@@ -41,13 +46,19 @@ cargo run --release -- path/to/repo path/to/folder-of-repos
 dowse is designed around a decoupled, headless core engine and a hardware-accelerated
 presentation layer:
 
-- **Zero UI Dependency in Engine**: `src/engine/` is completely decoupled from GPUI.
-  It can be compiled, tested, and utilized as a standalone library.
+- **Zero UI Dependency in Engine**: `src/engine/` is completely decoupled from either UI.
+  It can be compiled, tested, and utilized as a standalone library: everything but
+  `src/ui/` builds with `--no-default-features`.
+- **Two Editions, One Library**: During [the nsh experiment](nsh-edition.md) the GPUI UI
+  is the `gpui` feature of the `dowse` crate (on by default), and the nsh UI is the crate
+  `dowse-nsh`, which uses `dowse` without that feature. Neither UI knows the other. A
+  feature of the app is added to both; what does not depend on the toolkit belongs in
+  `src/app/` or `src/engine/`.
 - **Single-Instance IPC**: A single application process serves both the desktop GUI
   and subsequent terminal CLI commands over a high-throughput local socket.
 - **Rayon Parallelism**: File candidate verification and line matching run across a
   Rayon work-stealing thread pool, ensuring maximum multi-core CPU saturation.
-- **Hardware Acceleration**: The GUI runs on Zed's GPUI framework, rendering text
+- **Hardware Acceleration**: The GPUI edition runs on Zed's GPUI framework, rendering text
   and layout directly on the GPU with sub-millisecond frame times.
 
 ---
@@ -85,11 +96,23 @@ The core search engine library manages querying, indexing, git synchronization, 
   - `release.rs`: Parses GitHub release manifests and assets.
   - `client.rs`: Queries the GitHub release API.
   - `state.rs`: Manages update notification state and version skip preferences (`update.json`).
+  - `invitation.rs`: Whether the GPUI edition still invites to the nsh edition (`nsh-invitation.json`).
   - `install.rs`: Downloads release archives, verifies SHA-256 checksums, and performs atomic binary swaps.
 
 ---
 
-### Graphical Interface (`src/ui/`)
+### Shared by Both Editions (`src/app/`)
+
+What the desktop app does whichever toolkit draws it:
+
+- `editor.rs`: External editor detection and URI scheme execution (`code -g {file}:{line}`).
+- `format.rs`: Wording of counts, sizes, durations and times.
+- `fuzzy.rs`: Fuzzy substring matcher powering the command palette.
+- `shell.rs`: Windows Explorer context menu registry integration.
+
+---
+
+### Graphical Interface, GPUI (`src/ui/`)
 
 The GPUI desktop interface implemented using [GPUI Kit](https://gpui-kit.com):
 
@@ -109,6 +132,26 @@ The GPUI desktop interface implemented using [GPUI Kit](https://gpui-kit.com):
 - `updates.rs`: Update notification toasts and installation dialogs.
 - `devtools.rs`: Developer tools window (live logs, metrics, query profiling).
 - `remote.rs`: Bridge routing incoming CLI IPC requests to UI state when applicable.
+
+---
+
+### Graphical Interface, nsh (`crates/dowse-nsh/`)
+
+The same interface on [nsh](https://nsh.dev). State and views are apart, and depend one
+way: views read the state and call it; the state knows no view.
+
+- `src/entity.rs`: Shared state outside any view: entities, their notifications and tasks.
+  The names follow GPUI's, so the state modules stay comparable with `src/ui/`.
+- `src/state/`: What the app knows and does, one module for each of `src/ui/`'s.
+- `src/views/`: What the windows show, one module per part of the window.
+- `src/ui/`: The look of the controls, over nsh's unstyled ones.
+- `src/system.rs`: The clipboard, file dialogs, other programs and quitting.
+- `tests/flows.rs`: What a user does in a window, run through the real views without a
+  display.
+
+nsh's crates move together: change their versions in `Cargo.toml` in one step. To retire
+the GPUI edition, delete `src/ui/` and `src/main.rs` with the `gpui` feature; to retire
+the nsh edition, delete the crate.
 
 ---
 
@@ -139,9 +182,6 @@ The GPUI desktop interface implemented using [GPUI Kit](https://gpui-kit.com):
 
 - `src/launch.rs`: Manages binary execution handover and seamless restart after self-updates.
 - `src/bin/dowse-cli.rs`: The Windows console stub compiled as `dowse.com`.
-- `src/shell.rs`: Windows Explorer context menu registry integration.
-- `src/editor.rs`: External editor detection and URI scheme execution (`code -g {file}:{line}`).
-- `src/fuzzy.rs`: Fuzzy substring matcher powering the command palette.
 - `packaging/`: Platform packaging metadata (`Info.plist` for macOS, icons, Windows resource scripts).
 
 ---
@@ -152,6 +192,7 @@ Run the test suite with:
 
 ```bash
 cargo test
+cargo test -p dowse-nsh
 ```
 
 - **In-Memory and Isolated Engine Tests**: Engine tests construct temporary repositories
@@ -159,6 +200,8 @@ cargo test
   verifying complete round-trip search behavior without side effects.
 - **Integration Tests**: Tests in `src/ui/history/tests.rs` and `src/ui/preview/tests.rs`
   validate navigation and editor components using GPUI's test harness.
+- **nsh Edition Tests**: The state is tested on nsh's engine with a clock the test moves,
+  and `tests/flows.rs` drives whole windows headlessly by label and text.
 - **Ignored Live Network Tests**: Two network-dependent tests verify GitHub release
   fetching and package installation against the live GitHub API:
   ```bash
@@ -185,7 +228,8 @@ printing detailed candidate filtering rates and matching throughput.
 dowse uses automated GitHub Actions workflows to compile, test, package, and publish
 release archives for all target platforms:
 
-1. Update the version number in `Cargo.toml`.
+1. Update the version number in `Cargo.toml` and `crates/dowse-nsh/Cargo.toml`; the workflow
+   stops when they differ.
 2. Commit the change and push a corresponding git tag:
    ```bash
    git tag v1.2.1
@@ -194,6 +238,9 @@ release archives for all target platforms:
 3. `.github/workflows/release.yml` triggers automatically:
    - Builds release binaries on Windows (`x86_64`), macOS (`universal` Apple Silicon + Intel),
      and Linux (`x86_64` and `aarch64`).
+   - Builds the nsh edition for the same platforms, in archives ending in `-nsh`. The suffix
+     follows the platform because dowse 1.3 and older install the first archive with
+     `-<platform>.` in its name.
    - Pairs `dowse.exe` and `dowse.com` on Windows.
    - Ad-hoc codesigns `dowse.app` on macOS.
    - Generates release archives and a verified `SHA256SUMS` file.

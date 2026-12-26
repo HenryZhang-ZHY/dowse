@@ -19,7 +19,8 @@ and automated git synchronization in a clean, keyboard-friendly interface.
 - [Menu, Command Palette, and Shortcuts](#menu-command-palette-and-shortcuts)
 - [Developer Tools](#developer-tools)
 
-For query syntax details, see [Searching](search.md). For how trigram indexes are built
+This page applies to both editions of dowse, GPUI and the experimental
+[nsh edition](nsh-edition.md). For query syntax details, see [Searching](search.md). For how trigram indexes are built
 and maintained, see [Indexes](indexes.md).
 
 ---
@@ -234,7 +235,7 @@ Click any search result to open the full-file preview pane beside your results:
 
 ![The preview pane showing a whole file beside the results, with the query's matches marked](images/file-preview.webp)
 
-- **Instant Zero-Wait Rendering**: Files render immediately inside the GPUI engine
+- **Instant Zero-Wait Rendering**: Files render immediately inside the app
   with full syntax highlighting; no waiting for an external editor to launch.
 - **Occurrence Stepping**: Use `F4` and `Shift+F4` (or the up/down toolbar buttons) to
   step through matches across the file, landing precisely on the matched token.

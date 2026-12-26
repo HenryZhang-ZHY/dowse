@@ -21,6 +21,8 @@
 | **macOS 11+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | 通用二进制格式 `dowse.app`。解压后直接拖入 `/Applications` 应用程序目录。                                                            |
 | **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | 单一二进制程序，兼具 GUI 与 CLI 功能。需要 glibc 2.35+（Ubuntu 22.04+、Debian 12+、Fedora 36+）、X11 或 Wayland 及 Vulkan 图形驱动。 |
 
+以上为 GPUI 版。实验性的 nsh 版在文件名以 `-nsh` 结尾的压缩包中，运行要求不同，详见 [nsh 版](nsh-edition.md)。
+
 ---
 
 ## 初次启动系统安全提示处理
@@ -45,7 +47,7 @@
 
 ### Linux 依赖项
 
-GPUI 底层依赖 Vulkan 及基础窗口渲染库：
+GPUI 底层依赖 Vulkan 及基础窗口渲染库（nsh 版需要的则是 [GTK 4](nsh-edition.md#运行要求)）：
 
 - **Ubuntu/Debian**：`sudo apt install libvulkan1 libasound2 libfontconfig1`
 - **Fedora**：`sudo dnf install vulkan-loader alsa-lib fontconfig`
@@ -59,7 +61,7 @@ GPUI 底层依赖 Vulkan 及基础窗口渲染库：
 在 Windows 上，常规 GUI 应用程序（`.exe`）启动时默认脱离当前控制台，无法直接在终端中输出内容。为此，dowse 提供了配套的控制台入口程序 `dowse.com`：
 
 - 当在 PowerShell 或 `cmd.exe` 中输入 `dowse` 时，Windows 系统会根据扩展名优先级优先执行 `.com` 文件，在当前终端中运行 CLI。
-- 当在文件资源管理器中双击或通过快捷方式打开时，`dowse.exe` 会启动 GPUI 桌面图形界面。
+- 当在文件资源管理器中双击或通过快捷方式打开时，`dowse.exe` 会启动桌面图形界面。
 - **环境配置**：将解压得到的 `dowse.exe` 与 `dowse.com` 放置在同一目录（如 `C:\bin\dowse`），并将该目录添加至系统或用户环境变量 `PATH`。
 
 ### macOS
@@ -85,7 +87,7 @@ sudo install -m 755 dowse /usr/local/bin/dowse
 dowse 在运行期间每日会自动向 GitHub 查询一次最新发布版本：
 
 - **更新提示**：检测到新版本时，应用状态栏右侧会显示更新横幅，展示新版本号及更新日志（Release Notes）。
-- **校验与就地替换**：点击 **Install** 会自动下载当前平台对应的安装包，核对官方发布的 `SHA256SUMS` 校验和，并在验证新程序可正常运行后执行就地原子替换。
+- **校验与就地替换**：点击 **Install** 会自动下载当前平台、同一版本类型（GPUI 或 nsh）的安装包，核对官方发布的 `SHA256SUMS` 校验和，并在验证新程序可正常运行后执行就地原子替换。
 - **平滑重启**：点击 **Restart Now** 可立即启动新版本，并自动恢复之前打开的所有窗口与搜索标签页。
 
 ### 更新配置项
@@ -112,14 +114,15 @@ dowse 在运行期间每日会自动向 GitHub 查询一次最新发布版本：
 
 ### 目录结构一览
 
-| 文件 / 文件夹    | 存储内容说明                                                                                                      |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `library.json`   | 所有已注册仓库清单、各自分配的标签及单库配置。                                                                    |
-| `settings.json`  | 全局持久化设置（通过 `dowse settings` 读取与修改）。                                                              |
-| `session.json`   | 窗口坐标、已打开的工作区、活跃标签页与滚动偏移量，用于会话自动恢复。                                              |
-| `update.json`    | 最近一次更新检测结果缓存及已跳过的版本号记录。                                                                    |
-| `workspaces/`    | 默认存放 `.dowse-workspace` 工作区文件的目录。                                                                    |
-| `logs/dowse.log` | 应用活动日志。超过 5 MB 自动轮转并备份为 `dowse.old.log`。设置环境变量 `DOWSE_LOG=debug` 可开启更详尽的诊断追踪。 |
+| 文件 / 文件夹         | 存储内容说明                                                                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `library.json`        | 所有已注册仓库清单、各自分配的标签及单库配置。                                                                    |
+| `settings.json`       | 全局持久化设置（通过 `dowse settings` 读取与修改）。                                                              |
+| `session.json`        | 窗口坐标、已打开的工作区、活跃标签页与滚动偏移量，用于会话自动恢复。                                              |
+| `update.json`         | 最近一次更新检测结果缓存及已跳过的版本号记录。                                                                    |
+| `nsh-invitation.json` | GPUI 版是否已邀请试用 nsh 版，以及你是否选择不再提醒。                                                            |
+| `workspaces/`         | 默认存放 `.dowse-workspace` 工作区文件的目录。                                                                    |
+| `logs/dowse.log`      | 应用活动日志。超过 5 MB 自动轮转并备份为 `dowse.old.log`。设置环境变量 `DOWSE_LOG=debug` 可开启更详尽的诊断追踪。 |
 
 若需要隔离测试环境或制作免安装绿色便携版，可配置环境变量 `DOWSE_CONFIG_DIR`：
 
@@ -156,6 +159,16 @@ cargo build --release
   # 在 Windows 上，将 dowse-cli.exe 拷贝至同目录下重命名为 dowse.com
   Copy-Item target\release\dowse-cli.exe target\release\dowse.com
   ```
+
+### 编译 nsh 版
+
+nsh 版是一个独立的 crate，需要 Rust 1.97 或更高版本；在 Linux 上还需要 GTK 4 的开发文件（Ubuntu 和 Debian 为 `libgtk-4-dev`，Fedora 为 `gtk4-devel`）：
+
+```bash
+cargo build --release -p dowse-nsh
+```
+
+编译得到的程序是 `target/release/dowse-nsh`。在 Windows 上，需要将它命名为 `dowse.exe`，并把 `dowse-cli.exe` 以 `dowse.com` 为名放在旁边。
 
 ### 直接运行
 
