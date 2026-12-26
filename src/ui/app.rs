@@ -152,10 +152,11 @@ impl SearchApp {
         let mut errors = Windows::take_startup_errors(cx);
         errors.extend(this.apply_workspace(opening, window, cx).err());
         // Notifications wait for the window's `Root`, which hosts them.
-        cx.defer_in(window, move |_, window, cx| {
+        cx.defer_in(window, move |this, window, cx| {
             for error in errors {
                 window.push_notification(Notification::error(error), cx);
             }
+            this.announce_nsh(window, cx);
         });
         this
     }

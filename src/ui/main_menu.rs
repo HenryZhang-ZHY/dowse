@@ -319,6 +319,12 @@ fn help_menu(menu: PopupMenu, app: &WeakEntity<SearchApp>, automatic: bool) -> P
                 }),
         )
         .separator()
+        .item(command(
+            app,
+            "Try the nsh Edition…",
+            None,
+            |this, w, cx| this.open_nsh_invitation(w, cx),
+        ))
         .item(command(app, "About dowse", None, |this, w, cx| {
             this.open_about(w, cx)
         }))

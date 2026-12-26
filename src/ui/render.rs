@@ -1450,11 +1450,13 @@ impl SearchApp {
             );
         let tasks = self.render_task_status(cx);
         let update = self.render_update_status(cx);
+        let invitation = self.render_nsh_invitation(cx);
         let repos = self.repo_views(cx);
         if repos.is_empty() {
             return bar
                 .child("No repositories yet")
                 .child(div().flex_1())
+                .children(invitation)
                 .children(update)
                 .children(tasks);
         }
@@ -1503,6 +1505,7 @@ impl SearchApp {
             in_scope.len()
         ))
         .child(div().flex_1())
+        .children(invitation)
         .children(update)
         .children(tasks)
         .when_some(activity, |bar, activity| {

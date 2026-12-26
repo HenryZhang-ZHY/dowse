@@ -7,6 +7,7 @@ use gpui_kit::{AppContext as _, Entity, ListOffset, TestAppContext, VisualTestCo
 
 use super::SETTLE_AFTER;
 use crate::ui::app::{Page, SearchApp, TabsOpening};
+use crate::ui::invitation;
 use crate::ui::tasks::TaskHub;
 use crate::ui::updates::UpdateHub;
 use crate::ui::windows::{Opening, Windows};
@@ -20,6 +21,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<SearchApp>, &mut VisualTestContext) 
         Windows::init(config, cx);
         TaskHub::init(cx);
         UpdateHub::init(cx);
+        invitation::init(cx);
     });
     let mut app = None;
     let (_, cx) = cx.add_window_view(|window, cx| {

@@ -535,6 +535,15 @@ impl SearchApp {
             .keywords(&["update", "upgrade", "version", "release", "install"]),
         );
         commands.push(
+            command(
+                "View",
+                "Try the nsh Edition…",
+                Lucide::FlaskConical,
+                |this, w, cx| this.open_nsh_invitation(w, cx),
+            )
+            .keywords(&["native", "experiment", "switch", "gpui"]),
+        );
+        commands.push(
             command("View", "Developer Tools", Lucide::Bug, |_, _, cx| {
                 super::devtools::open(cx);
             })

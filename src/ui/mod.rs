@@ -7,6 +7,7 @@ mod devtools;
 mod highlight;
 mod history;
 mod hub;
+mod invitation;
 mod main_menu;
 mod manager;
 mod palette;
@@ -81,6 +82,7 @@ pub fn init(config_root: PathBuf, cx: &mut App) {
     windows::Windows::init(config_root, cx);
     tasks::TaskHub::init(cx);
     updates::UpdateHub::init(cx);
+    invitation::init(cx);
     remote::Remote::init(cx);
     cx.on_window_closed(|cx, _| windows::Windows::closed(cx))
         .detach();

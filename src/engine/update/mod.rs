@@ -4,6 +4,7 @@
 
 pub mod client;
 pub mod install;
+pub mod invitation;
 pub mod release;
 pub mod state;
 #[cfg(test)]
