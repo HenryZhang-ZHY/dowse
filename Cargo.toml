@@ -70,3 +70,6 @@ gpui = [
     "dep:tree-sitter-cmake",
     "dep:tree-sitter-swift",
 ]
+
+[workspace]
+members = ["crates/dowse-nsh"]

@@ -1,0 +1,46 @@
+[package]
+name = "dowse-nsh"
+version = "1.3.0"
+edition = "2024"
+rust-version = "1.97"
+description = "dowse's experimental nsh edition: the same app drawn with native controls"
+license = "MIT"
+publish = false
+
+# The program is released as `dowse`, in an archive of its own; the name here
+# keeps it apart from the GPUI edition's in one target directory.
+[[bin]]
+name = "dowse-nsh"
+path = "src/main.rs"
+
+[dependencies]
+dowse = { path = "../..", default-features = false }
+anyhow = "1"
+async-channel = "2"
+dirs = "7"
+log = "0.4"
+regex = "1"
+semver = "1"
+serde_json = "1"
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+# nsh's crates move together: keep them at one version.
+nsh-core = "=0.11.1"
+nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "svg"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "svg"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "svg"] }
+
+[dev-dependencies]
+nsh-engine = { version = "=0.11.1", default-features = false }
+nsh-testing = { version = "=0.11.1", default-features = false }
+tempfile = "3"
+
+[target."cfg(windows)".build-dependencies]
+embed-resource = "3"
