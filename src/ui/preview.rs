@@ -21,7 +21,7 @@ use super::app::{SearchApp, full_path};
 use super::highlight;
 use super::render::{centered_message, match_style};
 use super::{ClosePreview, NextMatch, PreviousMatch, TogglePreview};
-use crate::format;
+use dowse::app::format;
 use dowse::engine::preview::{self, FilePreview};
 use dowse::engine::repo::RepoInfo;
 use dowse::engine::search::FileMatch;

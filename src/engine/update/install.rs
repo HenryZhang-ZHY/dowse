@@ -21,7 +21,7 @@ use semver::Version;
 use sha2::{Digest as _, Sha256};
 
 use super::client::Client;
-use super::release::{Asset, Release, current_platform, parse_checksums};
+use super::release::{Asset, Edition, Release, parse_checksums};
 
 /// How long the new program may take to say its version.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -188,16 +188,18 @@ fn bundle_of(exe: &Path) -> Option<PathBuf> {
 pub fn install(
     client: &Client,
     release: &Release,
+    edition: Edition,
     installation: &Installation,
     work_dir: &Path,
     cancel: &AtomicBool,
     mut progress: impl FnMut(Progress),
 ) -> Result<()> {
-    let platform = current_platform()
+    let build = edition
+        .build()
         .ok_or_else(|| anyhow!("no build of dowse is released for this platform"))?;
     let asset = release
-        .archive_for(platform)
-        .ok_or_else(|| anyhow!("dowse {} has no build for {platform}", release.version))?;
+        .archive_for(&build)
+        .ok_or_else(|| anyhow!("dowse {} has no build for {build}", release.version))?;
     let sha256 = expected_sha256(client, release, asset)?;
 
     if work_dir.exists() {
@@ -863,6 +865,7 @@ mod tests {
         install(
             &client,
             &release,
+            Edition::Gpui,
             &installation,
             &dir.path().join("work"),
             &AtomicBool::new(false),

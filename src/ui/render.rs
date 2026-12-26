@@ -31,7 +31,7 @@ use super::tasks::TaskHub;
 use super::windows::Windows;
 use super::{CommandPalette, ToggleTheme};
 use crate::assets::BRAND_MARK;
-use crate::format;
+use dowse::app::format;
 use dowse::engine::facets::FacetKind;
 use dowse::engine::repo::{self, BRANCH_GROUP};
 use dowse::engine::search::{FileMatch, Snippet, SnippetLine};

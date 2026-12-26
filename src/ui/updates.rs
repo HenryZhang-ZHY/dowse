@@ -28,11 +28,11 @@ use super::app::SearchApp;
 use super::hub::RepoHub;
 use super::tasks::TaskHub;
 use super::windows::Windows;
-use crate::format;
+use dowse::app::format;
 use dowse::engine::settings::UpdateSettings;
 use dowse::engine::update::client::Client;
 use dowse::engine::update::install::{self, Installation, Progress};
-use dowse::engine::update::release::{Release, Source, current_version};
+use dowse::engine::update::release::{Edition, Release, Source, current_version};
 use dowse::engine::update::state::UpdateState;
 use dowse::launch;
 
@@ -324,6 +324,7 @@ impl UpdateHub {
                 let result = install::install(
                     &client,
                     &release,
+                    Edition::Gpui,
                     &installation,
                     &work_dir,
                     &cancel,

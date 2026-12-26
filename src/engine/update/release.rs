@@ -5,6 +5,31 @@ use anyhow::{Context as _, Result, anyhow, bail};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
+/// The toolkit that draws the app. Each is released as an archive of its own,
+/// and an update stays with the edition that installs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edition {
+    Gpui,
+    /// The experiment that may replace [`Edition::Gpui`] (docs/nsh-edition.md).
+    Nsh,
+}
+
+impl Edition {
+    /// The build of this edition for this platform, as the release workflow
+    /// names its archive between `dowse-<tag>-` and the extension; `None`
+    /// where none is built.
+    ///
+    /// The nsh edition is told apart after the platform: dowse 1.3 and older
+    /// take the first archive whose name has `-<platform>.` in it.
+    pub fn build(self) -> Option<String> {
+        let platform = current_platform()?;
+        Some(match self {
+            Self::Gpui => platform.to_string(),
+            Self::Nsh => format!("{platform}-nsh"),
+        })
+    }
+}
+
 /// Where releases are published: GitHub's API, its website and the
 /// repository, apart so tests can serve them from elsewhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,9 +167,9 @@ impl Release {
         })
     }
 
-    /// The archive built for `platform` (see [`current_platform`]).
-    pub fn archive_for(&self, platform: &str) -> Option<&Asset> {
-        let suffix = format!("-{platform}.");
+    /// The archive of `build` (see [`Edition::build`]).
+    pub fn archive_for(&self, build: &str) -> Option<&Asset> {
+        let suffix = format!("-{build}.");
         self.assets
             .iter()
             .find(|asset| asset.name.starts_with("dowse-") && asset.name.contains(&suffix))
@@ -325,6 +350,28 @@ mod tests {
             source.latest_api_url(),
             "https://api.github.com/repos/HenryZhang-ZHY/dowse/releases/latest"
         );
+    }
+
+    #[test]
+    fn each_edition_finds_its_own_archive_in_one_release() {
+        let platform = current_platform().unwrap();
+        let extension = if platform.starts_with("linux") {
+            "tar.gz"
+        } else {
+            "zip"
+        };
+        let gpui = format!("dowse-v1.4.0-{platform}.{extension}");
+        let nsh = format!("dowse-v1.4.0-{platform}-nsh.{extension}");
+        for names in [[&gpui, &nsh], [&nsh, &gpui]] {
+            let checksums: String = names.map(|name| format!("{HASH}  {name}\n")).concat();
+            let release = Release::from_tag(&Source::github(), "v1.4.0", &checksums).unwrap();
+            let archive = |edition: Edition| {
+                let build = edition.build().unwrap();
+                &release.archive_for(&build).unwrap().name
+            };
+            assert_eq!(archive(Edition::Gpui), &gpui);
+            assert_eq!(archive(Edition::Nsh), &nsh);
+        }
     }
 
     #[test]

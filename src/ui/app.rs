@@ -28,7 +28,7 @@ use super::{
     OpenWorkspace, PreviousTab, RebuildIndex, SaveWorkspaceAs, ShowRepositories,
     ToggleCaseSensitive, ToggleRegex, ToggleTheme, ToggleWholeWord, UpdateIndex,
 };
-use crate::editor::{self, Launch};
+use dowse::app::editor::{self, Launch};
 use dowse::engine::facets::{FacetFilter, FacetKind};
 use dowse::engine::query::{CompiledQuery, SearchQuery};
 use dowse::engine::repo::Scope;

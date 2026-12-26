@@ -27,7 +27,7 @@ use super::hub::{IndexActivity, IndexJob, RepoView};
 use super::manager::{ListingState, RemoteStatus, Section};
 use super::render::tag_label;
 use super::tasks::TaskHub;
-use crate::format;
+use dowse::app::format;
 use dowse::engine::github::{self, CloneMode, RemoteRepo};
 use dowse::engine::index::display_path;
 use dowse::engine::settings::IndexLocation;
@@ -1014,7 +1014,7 @@ impl SearchApp {
     fn render_explorer_integration(&self, cx: &Context<Self>) -> Option<AnyElement> {
         #[cfg(windows)]
         {
-            use crate::shell::{self, State};
+            use dowse::app::shell::{self, State};
             use gpui_kit::component::WindowExt as _;
             use gpui_kit::component::notification::Notification;
             let (exe, state) = self.manager.explorer_state()?;

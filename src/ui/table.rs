@@ -11,7 +11,7 @@ use gpui_kit::*;
 use super::app::SearchApp;
 use super::render::match_style;
 use super::{CopyResultsAsMarkdown, CopyResultsAsTsv, ExportResults, ToggleResultsView};
-use crate::format;
+use dowse::app::format;
 use dowse::engine::table::{ColumnKind, ExportFormat, ResultTable, TableRow};
 
 /// How a tab shows its results.

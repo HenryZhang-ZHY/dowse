@@ -20,7 +20,7 @@ use super::render::{short_dir, tag_label};
 use super::table::ResultsView;
 use super::windows::Windows;
 use super::*;
-use crate::fuzzy;
+use dowse::app::fuzzy;
 use dowse::engine::repo;
 use dowse::engine::table::ExportFormat;
 use dowse::engine::workspace;

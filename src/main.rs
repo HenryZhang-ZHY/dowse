@@ -2,11 +2,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
-mod editor;
-mod format;
-mod fuzzy;
-#[cfg(windows)]
-mod shell;
 mod ui;
 
 use dowse::engine::config::ConfigDir;

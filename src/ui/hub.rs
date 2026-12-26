@@ -12,7 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::*;
 
-use crate::format;
+use dowse::app::format;
 use dowse::diagnostics::metrics::metrics;
 use dowse::engine::config::ConfigDir;
 use dowse::engine::index::{self, Corpus, IndexMove, IndexStatus, IndexUpdate, RepoIndex};

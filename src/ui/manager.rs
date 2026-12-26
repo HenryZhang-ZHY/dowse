@@ -18,7 +18,7 @@ use super::app::{Page, SearchApp};
 use super::hub::{IndexJob, RepoView};
 use super::tasks::{CloneJob, TaskHub};
 use super::windows::Windows;
-use crate::format;
+use dowse::app::format;
 use dowse::engine::github::{self, CloneMode, ListProgress, RemoteFilter, RemoteRepo};
 use dowse::engine::repo;
 use dowse::engine::session::CloneDefaults;
@@ -65,7 +65,7 @@ pub(super) struct Manager {
     git: RefCell<HashMap<String, bool>>,
     /// Explorer's menu for dowse, read from the registry once.
     #[cfg(windows)]
-    explorer: RefCell<Option<(PathBuf, crate::shell::State)>>,
+    explorer: RefCell<Option<(PathBuf, dowse::app::shell::State)>>,
     pub(super) github: GithubPanel,
     _subscriptions: Vec<Subscription>,
 }
@@ -277,11 +277,11 @@ impl Manager {
 
     /// This program, and whether Explorer's menu starts it.
     #[cfg(windows)]
-    pub(super) fn explorer_state(&self) -> Option<(PathBuf, crate::shell::State)> {
+    pub(super) fn explorer_state(&self) -> Option<(PathBuf, dowse::app::shell::State)> {
         let mut cached = self.explorer.borrow_mut();
         if cached.is_none() {
             let exe = std::env::current_exe().ok()?;
-            let state = crate::shell::state(&exe);
+            let state = dowse::app::shell::state(&exe);
             *cached = Some((exe, state));
         }
         cached.clone()

@@ -499,7 +499,7 @@ fn add_repos(
         .collect();
     Ok(vec![Frame::Message(format!(
         "{} in the library: {}",
-        crate::format::plural(names.len(), "repository", "repositories"),
+        dowse::app::format::plural(names.len(), "repository", "repositories"),
         names.join(", ")
     ))])
 }
@@ -690,7 +690,7 @@ fn clone(request: CloneRequest, wait: bool, reply: Sender<Frame>, cx: &mut App) 
         reply
             .send_blocking(Frame::Message(format!(
                 "cloning {} into {}{}{}",
-                crate::format::plural(ids.len(), "repository", "repositories"),
+                dowse::app::format::plural(ids.len(), "repository", "repositories"),
                 root.display(),
                 if skipped > 0 {
                     format!(" ({skipped} already queued)")
@@ -744,7 +744,7 @@ fn pull(
     reply
         .send_blocking(Frame::Message(format!(
             "pulling {}",
-            crate::format::plural(pullable.len(), "repository", "repositories")
+            dowse::app::format::plural(pullable.len(), "repository", "repositories")
         )))
         .ok();
     finish_tasks(tasks, wait, reply, cx);
@@ -795,7 +795,7 @@ fn finish_tasks(ids: Vec<u64>, wait: bool, reply: Sender<Frame>, cx: &mut App) {
         let last = if failed > 0 {
             Frame::Error(format!(
                 "{} did not finish",
-                crate::format::plural(failed, "task", "tasks")
+                dowse::app::format::plural(failed, "task", "tasks")
             ))
         } else {
             Frame::Done
@@ -954,7 +954,7 @@ fn cancel_tasks(ids: &[u64], all: bool, cx: &mut App) -> Frame {
     });
     Frame::Message(format!(
         "cancelled {}",
-        crate::format::plural(count, "task", "tasks")
+        dowse::app::format::plural(count, "task", "tasks")
     ))
 }
 

@@ -168,7 +168,7 @@ impl SearchApp {
         window.push_notification(
             format!(
                 "Removed {}",
-                crate::format::plural(removed, "repository", "repositories")
+                dowse::app::format::plural(removed, "repository", "repositories")
             ),
             cx,
         );
