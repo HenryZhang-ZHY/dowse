@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use dowse::launch::Command;
 use dowse_native::{Start, prepare};
+use nsh_core::geometry::point;
 use nsh_engine::{EngineConfig, Environment, Os, Points, Size};
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::{DialogAnswer, DragOptions, Headless};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -74,6 +75,19 @@ impl Dowse {
         self.app.type_text(SEARCH, query).unwrap();
         self.app.submit(SEARCH).unwrap();
     }
+
+    #[track_caller]
+    fn top_of(&self, selector: &str) -> Points {
+        let layout = self.app.screen().layout(selector).unwrap().unwrap();
+        layout.bounds.origin.y
+    }
+
+    #[track_caller]
+    fn copy(&mut self) -> String {
+        self.app.set_clipboard(None);
+        self.app.press_key("ctrl+c").unwrap();
+        self.app.screen().clipboard().unwrap().to_string()
+    }
 }
 
 const SEARCH: &str = "label:Search code…  e.g. parse config lang:rust -path:tests";
@@ -119,6 +133,61 @@ fn a_preview_indents_tabs_as_the_snippets_do() {
     let mut lines = dowse.app.screen().texts();
     lines.retain(|text| text.contains("needle();"));
     assert_eq!(lines, ["    needle();", "    needle();"]);
+}
+
+fn line(number: u32) -> String {
+    format!("text:line {number} alpha beta")
+}
+
+fn a_preview_longer_than_the_window() -> (Dowse, tempfile::TempDir) {
+    let text: String = (1..=300)
+        .map(|number| match number {
+            5 | 205 => format!("needle {number}\r\n"),
+            _ => format!("line {number} alpha beta\r\n"),
+        })
+        .collect();
+    let repo = repo(&[("notes.txt", &text)]);
+    let mut dowse = Dowse::open(&[repo.path()]);
+    dowse.search("needle");
+    dowse.press("label:Preview notes.txt");
+    dowse.see(&line(30));
+    (dowse, repo)
+}
+
+#[test]
+fn dragging_selects_text_without_scrolling_the_preview() {
+    let (mut dowse, _repo) = a_preview_longer_than_the_window();
+    let before = dowse.top_of(&line(30));
+    let three_lines_down = point(Points(0.), Points(60.));
+    dowse
+        .app
+        .drag(&line(25), three_lines_down, DragOptions::default())
+        .unwrap();
+    assert_eq!(dowse.top_of(&line(30)), before);
+    let selected = dowse.copy();
+    assert!(
+        selected.contains("line 26 alpha beta\nline 27 alpha beta\nline 28"),
+        "{selected:?}"
+    );
+}
+
+#[test]
+fn a_double_click_selects_a_word_without_scrolling_the_preview() {
+    let (mut dowse, _repo) = a_preview_longer_than_the_window();
+    let before = dowse.top_of(&line(30));
+    dowse.press(&line(25));
+    dowse.press(&line(25));
+    assert_eq!(dowse.top_of(&line(30)), before);
+    assert_eq!(dowse.copy(), "alpha");
+}
+
+#[test]
+fn stepping_through_matches_scrolls_the_preview_there_and_back() {
+    let (mut dowse, _repo) = a_preview_longer_than_the_window();
+    dowse.app.press_key("f4").unwrap();
+    dowse.see(&line(210));
+    dowse.app.press_key("shift+f4").unwrap();
+    dowse.see(&line(10));
 }
 
 #[test]

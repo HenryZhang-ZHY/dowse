@@ -1,7 +1,5 @@
 //! The text of the previewed file, in a read-only editor.
 
-use std::cell::Cell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use nsh_base::{
@@ -66,14 +64,11 @@ fn loaded(win: Win) -> Option<Arc<FilePreview>> {
 fn text_of(win: Win, Shown { path, file, .. }: Shown) -> impl IntoElement {
     let handle = component_ref::<Editor>();
     let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-    // The editor reports where it is put too, which is no move of the user's.
-    let placing = Rc::new(Cell::new(false));
-    let placed = placing.clone();
+    // The rest of the state changes with every move of the cursor, which must
+    // not put it back.
+    let reveals = computed(move || of(win, Preview::reveals));
     effect(move || {
-        if of(win, Preview::reveals).is_none() {
-            return;
-        }
-        let placing = placing.clone();
+        reveals.get();
         nsh_core::element::after_render(move || {
             let (Some(file), Some(offset), Some(api)) = (
                 loaded(win),
@@ -83,10 +78,8 @@ fn text_of(win: Win, Shown { path, file, .. }: Shown) -> impl IntoElement {
                 return;
             };
             let at = position_at(&file, offset);
-            placing.set(true);
             api.set_selections(vec![EditorSelection::new(at, at)]);
             api.reveal_position(at, true);
-            placing.set(false);
         });
     });
     editor()
@@ -104,9 +97,6 @@ fn text_of(win: Win, Shown { path, file, .. }: Shown) -> impl IntoElement {
         .font_size(theme::MONO_SIZE)
         .decorations(move || loaded(win).map_or_else(Vec::new, |file| matches(&file)))
         .on_selection_change(move |selections: &Vec<EditorSelection>| {
-            if placed.get() {
-                return;
-            }
             let (Some(file), Some(selection)) = (loaded(win), selections.first()) else {
                 return;
             };
