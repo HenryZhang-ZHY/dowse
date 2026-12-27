@@ -10,12 +10,12 @@ use nsh_core::prelude::*;
 use super::ask;
 use super::search::{short_dir, tag_label};
 use crate::components::ui::Icon;
-use crate::entity::{App, Context, look};
 use crate::state::app::SearchApp;
 use crate::state::commands::Cmd;
 use crate::state::table::ResultsView;
-use crate::state::windows::Windows;
+use crate::state::windows;
 use dowse_core::app::fuzzy;
+use dowse_core::engine::facets::FacetFilter;
 use dowse_core::engine::repo;
 use dowse_core::engine::table::ExportFormat;
 use dowse_core::engine::workspace;
@@ -44,11 +44,10 @@ impl Palette {
     /// The commands to list for what is typed: all of them, in their groups,
     /// while that is nothing; otherwise those that match, the best first.
     pub fn list(window: u32, query: String, _cx: &mut ModuleCx) -> Vec<PaletteRow> {
-        let commands = look(|cx| {
-            let app = Windows::app(window as usize, cx)?;
-            Some(commands(&app.read(cx), cx))
-        })
-        .unwrap_or_default();
+        let commands = windows()
+            .app(window as usize)
+            .map(commands)
+            .unwrap_or_default();
         ranked(&commands, &query)
             .into_iter()
             .map(|index| {
@@ -67,18 +66,17 @@ impl Palette {
 
     /// Closes the palette and runs a command of it.
     pub fn choose(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
-            let command = commands(app, cx)
-                .into_iter()
-                .find(|command| command.id == id);
-            app.close_dialog(cx);
+        ask(window, |app| {
+            let command = commands(app).into_iter().find(|command| command.id == id);
+            app.close_dialog();
             if let Some(command) = command {
-                (command.run)(app, cx);
+                (command.run)(app);
             }
         });
     }
 }
-type Run = Rc<dyn Fn(&mut SearchApp, &mut Context<SearchApp>)>;
+
+type Run = Rc<dyn Fn(SearchApp)>;
 
 struct PaletteCommand {
     /// Tells it from the others for as long as it is offered.
@@ -96,7 +94,7 @@ fn command(
     group: &'static str,
     label: impl Into<String>,
     icon: Icon,
-    run: impl Fn(&mut SearchApp, &mut Context<SearchApp>) + 'static,
+    run: impl Fn(SearchApp) + 'static,
 ) -> PaletteCommand {
     let label = label.into();
     PaletteCommand {
@@ -115,13 +113,13 @@ fn command(
 fn keyed(group: &'static str, label: impl Into<String>, icon: Icon, cmd: Cmd) -> PaletteCommand {
     PaletteCommand {
         shortcut: cmd.shortcut(),
-        ..command(group, label, icon, move |app, cx| cmd.run(app, cx))
+        ..command(group, label, icon, move |app| cmd.run(app))
     }
 }
 
 /// A command without one.
 fn plain(group: &'static str, label: &'static str, icon: Icon, cmd: Cmd) -> PaletteCommand {
-    command(group, label, icon, move |app, cx| cmd.run(app, cx))
+    command(group, label, icon, move |app| cmd.run(app))
 }
 
 impl PaletteCommand {
@@ -156,18 +154,18 @@ impl PaletteCommand {
 }
 
 /// Everything the palette offers in this window right now.
-fn commands(app: &SearchApp, cx: &App) -> Vec<PaletteCommand> {
+fn commands(app: SearchApp) -> Vec<PaletteCommand> {
     let mut commands = search_commands(app);
     commands.extend(result_commands(app));
     commands.extend(qualifiers());
     commands.extend(tab_commands(app));
-    commands.extend(scope_commands(app, cx));
-    commands.extend(workspace_commands(app, cx));
+    commands.extend(scope_commands(app));
+    commands.extend(workspace_commands(app));
     commands.extend(view_commands(app));
     commands
 }
 
-fn search_commands(app: &SearchApp) -> Vec<PaletteCommand> {
+fn search_commands(app: SearchApp) -> Vec<PaletteCommand> {
     let tab = app.tab();
     vec![
         keyed("Search", "Focus Search Box", Icon::Search, Cmd::FocusSearch),
@@ -178,14 +176,14 @@ fn search_commands(app: &SearchApp) -> Vec<PaletteCommand> {
             Icon::CaseSensitive,
             Cmd::ToggleCaseSensitive,
         )
-        .checked(tab.case_sensitive),
+        .checked(tab.case_sensitive.get()),
         keyed(
             "Search",
             "Match Whole Word",
             Icon::WholeWord,
             Cmd::ToggleWholeWord,
         )
-        .checked(tab.whole_word),
+        .checked(tab.whole_word.get()),
         keyed(
             "Search",
             "Whole Query as Regular Expression",
@@ -193,13 +191,13 @@ fn search_commands(app: &SearchApp) -> Vec<PaletteCommand> {
             Cmd::ToggleRegex,
         )
         .keywords(&["regex"])
-        .checked(tab.regex),
+        .checked(tab.regex.get()),
     ]
 }
 
-fn result_commands(app: &SearchApp) -> Vec<PaletteCommand> {
+fn result_commands(app: SearchApp) -> Vec<PaletteCommand> {
     let tab = app.tab();
-    let (label, glyph) = match tab.view {
+    let (label, glyph) = match tab.view.get() {
         ResultsView::Table => ("Show Results as Snippets", Icon::Rows3),
         ResultsView::Snippets => ("Show Results as Table", Icon::Table),
     };
@@ -212,23 +210,20 @@ fn result_commands(app: &SearchApp) -> Vec<PaletteCommand> {
         commands.push(if format == ExportFormat::Csv {
             keyed("Results", label, Icon::Download, Cmd::ExportResults).keywords(&["excel", "save"])
         } else {
-            command("Results", label, Icon::Download, move |app, cx| {
-                app.export_results(format, cx)
+            command("Results", label, Icon::Download, move |app| {
+                app.export_results(format)
             })
             .keywords(&["save", "download", "file"])
         });
     }
     commands.extend([
-        command("Results", "Copy Results as TSV", Icon::Copy, |app, cx| {
-            app.copy_results(ExportFormat::Tsv, cx)
+        command("Results", "Copy Results as TSV", Icon::Copy, |app| {
+            app.copy_results(ExportFormat::Tsv)
         })
         .keywords(&["clipboard", "spreadsheet", "excel"]),
-        command(
-            "Results",
-            "Copy Results as Markdown",
-            Icon::Copy,
-            |app, cx| app.copy_results(ExportFormat::Markdown, cx),
-        )
+        command("Results", "Copy Results as Markdown", Icon::Copy, |app| {
+            app.copy_results(ExportFormat::Markdown)
+        })
         .keywords(&["clipboard"]),
         keyed("Results", "Next Match", Icon::ChevronDown, Cmd::NextMatch),
         keyed(
@@ -243,10 +238,10 @@ fn result_commands(app: &SearchApp) -> Vec<PaletteCommand> {
             Icon::PanelRight,
             Cmd::TogglePreview,
         )
-        .checked(tab.preview_open)
+        .checked(tab.preview_open.get())
         .keywords(&["show", "hide", "file"]),
     ]);
-    if tab.preview_open {
+    if tab.preview_open.get() {
         commands.push(keyed(
             "Results",
             "Close Preview",
@@ -254,7 +249,7 @@ fn result_commands(app: &SearchApp) -> Vec<PaletteCommand> {
             Cmd::ClosePreview,
         ));
     }
-    if !tab.facet_filter.is_empty() {
+    if !tab.facet_filter.with(FacetFilter::is_empty) {
         commands.push(
             plain("Results", "Clear Filters", Icon::Funnel, Cmd::ClearFilters)
                 .keywords(&["facets"]),
@@ -282,7 +277,7 @@ fn qualifiers() -> impl Iterator<Item = PaletteCommand> {
             "Query",
             format!("{text}  {detail}"),
             Icon::TextSearch,
-            move |app, cx| append_to_query(app, text, cx),
+            move |app| append_to_query(app, text),
         )
         .keywords(&["syntax", "qualifier", "insert"])
     })
@@ -300,28 +295,29 @@ fn with_term(value: &str, text: &str) -> String {
     format!("{value}{gap}{text}{end}")
 }
 
-fn append_to_query(app: &mut SearchApp, text: &str, cx: &mut Context<SearchApp>) {
-    let input = app.tab().search_input.clone();
+fn append_to_query(app: SearchApp, text: &str) {
+    let input = app.tab().search_input;
     input.set(with_term(&input.value(), text));
-    app.show_search(cx);
-    app.run_search(true, cx);
+    app.show_search();
+    app.run_search(true);
 }
 
-fn tab_commands(app: &SearchApp) -> Vec<PaletteCommand> {
+fn tab_commands(app: SearchApp) -> Vec<PaletteCommand> {
     let mut commands = vec![
         keyed("Tabs", "New Tab", Icon::Plus, Cmd::NewTab),
         keyed("Tabs", "Close Tab", Icon::Close, Cmd::CloseTab),
         keyed("Tabs", "Next Tab", Icon::ChevronRight, Cmd::NextTab),
         keyed("Tabs", "Previous Tab", Icon::ChevronLeft, Cmd::PreviousTab),
     ];
-    for (index, other) in app.tabs.iter().enumerate() {
-        if index != app.active_tab {
+    let active = app.tab();
+    for (index, other) in app.tabs.get().into_iter().enumerate() {
+        if other != active {
             commands.push(
                 command(
                     "Tabs",
                     format!("Go to Tab: {}", other.label()),
                     Icon::Search,
-                    move |app, cx| app.activate_tab(index, cx),
+                    move |app| app.activate_tab(index),
                 )
                 .id(format!("tab/{}", other.id))
                 .keywords(&["switch"]),
@@ -331,22 +327,23 @@ fn tab_commands(app: &SearchApp) -> Vec<PaletteCommand> {
     commands
 }
 
-fn scope_commands(app: &SearchApp, cx: &App) -> Vec<PaletteCommand> {
-    let repos = app.repo_views(cx);
+fn scope_commands(app: SearchApp) -> Vec<PaletteCommand> {
+    let repos = app.repo_views();
+    let scope = app.scope.get();
     let mut commands: Vec<PaletteCommand> = repo::tag_catalog(repos.iter().map(|repo| &*repo.info))
         .into_iter()
         .flat_map(|(_, tags)| tags)
         .map(|(tag, _)| {
-            let checked = app.scope.contains(&tag);
+            let checked = scope.contains(&tag);
             let label = format!("Scope: {}", tag_label(&tag));
-            command("Scope", label, Icon::Tag, move |app, cx| {
-                app.toggle_scope_tag(&tag, cx)
+            command("Scope", label, Icon::Tag, move |app| {
+                app.toggle_scope_tag(&tag)
             })
             .keywords(&["tag", "narrow"])
             .checked(checked)
         })
         .collect();
-    if !app.scope.is_empty() {
+    if !scope.is_empty() {
         commands.push(
             plain("Scope", "Clear Scope", Icon::Tag, Cmd::ClearScope)
                 .keywords(&["all repositories"]),
@@ -355,7 +352,7 @@ fn scope_commands(app: &SearchApp, cx: &App) -> Vec<PaletteCommand> {
     commands
 }
 
-fn workspace_commands(app: &SearchApp, cx: &App) -> Vec<PaletteCommand> {
+fn workspace_commands(app: SearchApp) -> Vec<PaletteCommand> {
     let mut commands = vec![
         keyed(
             "Workspace",
@@ -436,8 +433,9 @@ fn workspace_commands(app: &SearchApp, cx: &App) -> Vec<PaletteCommand> {
             Cmd::SaveWorkspaceAs,
         ),
     ];
-    for file in Windows::recent(cx) {
-        if Some(&file) == app.workspace.as_ref() {
+    let current = app.workspace.get();
+    for file in windows().recent() {
+        if Some(&file) == current.as_ref() {
             continue;
         }
         let label = format!(
@@ -448,8 +446,8 @@ fn workspace_commands(app: &SearchApp, cx: &App) -> Vec<PaletteCommand> {
         let id = format!("recent/{}", file.display());
         let target: PathBuf = file;
         commands.push(
-            command("Workspace", label, Icon::Layers, move |app, cx| {
-                app.open_workspace_file(target.clone(), cx)
+            command("Workspace", label, Icon::Layers, move |app| {
+                app.open_workspace_file(target.clone())
             })
             .id(id)
             .keywords(&["workspace"]),
@@ -458,7 +456,7 @@ fn workspace_commands(app: &SearchApp, cx: &App) -> Vec<PaletteCommand> {
     commands
 }
 
-fn view_commands(app: &SearchApp) -> Vec<PaletteCommand> {
+fn view_commands(app: SearchApp) -> Vec<PaletteCommand> {
     let mut commands = Vec::new();
     if app.can_go_back() {
         commands.push(
@@ -479,7 +477,7 @@ fn view_commands(app: &SearchApp) -> Vec<PaletteCommand> {
             Icon::PanelLeft,
             Cmd::ToggleSidebar,
         )
-        .checked(app.sidebar_open)
+        .checked(app.sidebar_open.get())
         .keywords(&["facets", "show", "hide"]),
         plain("View", "About dowse", Icon::Info, Cmd::About).keywords(&["version"]),
         plain(
@@ -529,7 +527,7 @@ mod tests {
     fn labelled(labels: &[(&'static str, &str)]) -> Vec<PaletteCommand> {
         labels
             .iter()
-            .map(|(group, label)| command(group, *label, Icon::Search, |_, _| {}))
+            .map(|(group, label)| command(group, *label, Icon::Search, |_| {}))
             .collect()
     }
 

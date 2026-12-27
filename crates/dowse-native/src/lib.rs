@@ -3,11 +3,10 @@
 //! (`crates/dowse/app`) and import what [`registry`] lists;
 //! `docs/development.md` says where the line runs.
 
-pub mod bridge;
+mod bridge;
 mod components;
-pub mod entity;
-pub mod state;
-pub mod system;
+mod state;
+mod system;
 
 use nsh_core::prelude::*;
 

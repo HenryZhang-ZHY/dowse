@@ -27,11 +27,12 @@ const LINE_NUMBER_WIDTH: f32 = 60.;
 pub fn Snippets(props: WindowProps) -> impl IntoElement {
     of_window(props.window, |win| {
         view().flex_1().min_h_0().child(region(
-            move || win.get(|app| app.tab().id),
-            move |_| cards(win, win.get(|app| app.tab().scroll.clone())),
+            move || win.get(|app| Some(app.tab().scroll)),
+            move |scroll| scroll.map(|scroll| cards(win, scroll)),
         ))
     })
 }
+
 /// A file's results as they are drawn. Two are the same when they are of the
 /// same search.
 #[derive(Clone)]
@@ -51,13 +52,14 @@ impl PartialEq for Card {
 }
 
 impl Card {
-    fn at(app: &SearchApp, index: usize) -> Option<Self> {
+    fn at(app: SearchApp, index: usize) -> Option<Self> {
         let tab = app.tab();
-        let results = tab.results.as_ref()?;
+        let results = tab.results.get()?;
         let file = *results.visible.get(index)?;
-        let expanded = tab.expanded.contains(&file_key(results.file(index)?));
+        let key = file_key(results.file(index)?);
+        let expanded = tab.expanded.with(|expanded| expanded.contains(&key));
         Some(Self {
-            outcome: results.outcome.clone(),
+            outcome: results.outcome().clone(),
             file,
             expanded,
         })
@@ -68,7 +70,7 @@ impl Card {
 fn cards(win: Win, scrolled: ListScroll) -> impl IntoElement {
     let area = element_ref();
     let visible: Rc<Cell<Option<(usize, usize)>>> = Rc::default();
-    follow(scrolled.clone(), area, visible.clone());
+    follow(scrolled, area, visible.clone());
     let measuring = Rc::new(Cell::new(false));
     view()
         .relative()
@@ -78,7 +80,7 @@ fn cards(win: Win, scrolled: ListScroll) -> impl IntoElement {
             list(
                 move || {
                     win.get(|app| {
-                        let results = app.tab().results.as_ref();
+                        let results = app.tab().results.get();
                         results.map_or(0, |results| results.visible.len())
                     })
                 },
@@ -91,7 +93,7 @@ fn cards(win: Win, scrolled: ListScroll) -> impl IntoElement {
             )
             .keys(move || {
                 win.get(|app| {
-                    let results = app.tab().results.as_ref();
+                    let results = app.tab().results.get();
                     results.map_or_else(Vec::new, |results| results.visible.clone())
                 })
             })
@@ -104,7 +106,7 @@ fn cards(win: Win, scrolled: ListScroll) -> impl IntoElement {
                 if measuring.replace(true) {
                     return;
                 }
-                let (scrolled, measuring) = (scrolled.clone(), measuring.clone());
+                let measuring = measuring.clone();
                 spawn(async move {
                     if let Some(place) = area.measure_scroll_position().await {
                         scrolled.set_top(ListOffset {
@@ -121,13 +123,8 @@ fn cards(win: Win, scrolled: ListScroll) -> impl IntoElement {
 
 /// Scroll the list `area` where the state asks.
 fn follow(scrolled: ListScroll, area: ElementRef, visible: Rc<Cell<Option<(usize, usize)>>>) {
-    let done = Cell::new(0);
     effect(move || {
-        let (count, to) = scrolled.request();
-        if done.replace(count) == count {
-            return;
-        }
-        let Some(to) = to else { return };
+        let Some(to) = scrolled.request() else { return };
         let visible = visible.clone();
         nsh_core::element::after_render(move || match to {
             ScrollTo::Top(top) => {
@@ -221,7 +218,7 @@ fn file_card(win: Win, card: Card) -> impl IntoElement {
         let file = file.clone();
         computed(move || {
             win.get(|app| {
-                let preview = app.tab().preview.as_ref()?;
+                let preview = app.tab().preview;
                 preview.shows_file(&file).then(|| preview.current_line())
             })
         })
@@ -296,29 +293,23 @@ fn card_header(win: Win, file: &Rc<FileMatch>, multi_repo: bool) -> impl IntoEle
                 .flex_none()
                 .child(icon_button(Icon::Copy, "Copy path", move || {
                     let path = full_path(&copied.repo.root, &copied.path);
-                    win.act(|app, cx| app.copy_path(&path.to_string_lossy(), cx))
+                    win.act(|app| app.copy_path(&path.to_string_lossy()))
                 }))
                 .child(icon_button(
                     Icon::FolderOpen,
                     "Reveal in file manager",
-                    move || win.get(|app| app.reveal(&revealed.repo.root, &revealed.path)),
+                    move || win.act(|app| app.reveal(&revealed.repo.root, &revealed.path)),
                 )),
         )
 }
 
 /// Preview a line of a file, or open it in the editor right away.
 fn pick(win: Win, file: &FileMatch, line: usize, event: &PressEvent) {
-    win.act(|app, cx| {
+    win.act(|app| {
         if secondary(event) {
-            app.open_hit(&file.repo.root, &file.path, line, cx)
+            app.open_hit(&file.repo.root, &file.path, line)
         } else {
-            app.pick_hit(
-                file.repo.clone(),
-                file.path.clone(),
-                file.language,
-                line,
-                cx,
-            )
+            app.pick_hit(file.into(), line)
         }
     });
 }
@@ -383,7 +374,7 @@ fn card_footer(
         };
         link_button(label, move || {
             let key = key.clone();
-            win.act(|app, cx| app.toggle_expanded(key, cx))
+            win.act(|app| app.toggle_expanded(key))
         })
         .text_xs()
     });

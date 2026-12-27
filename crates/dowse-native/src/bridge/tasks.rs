@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 use nsh_core::prelude::*;
 
 use super::ask;
-use crate::entity::{Context, act, look};
-use crate::state::tasks::TaskHub;
+use crate::state::tasks;
+use crate::state::work::act;
 use dowse_core::app::format;
 use dowse_core::engine::tasks::{MAX_LIMIT, TaskInfo, TaskKind, TaskState};
 
@@ -83,35 +83,30 @@ pub struct TasksLook {
 impl Tasks {
     /// The background tasks.
     pub fn look(_cx: &mut ModuleCx) -> Memo<TasksLook> {
-        super::kept(tasks)
+        super::kept(look_of)
     }
 
     /// Lets one more task of `kind` run at once, or one fewer.
     pub fn change_limit(window: u32, kind: Kind, more: bool, _cx: &mut ModuleCx) {
         let kind = kind.into();
-        let changed = act(|cx| {
-            let limit = TaskHub::global(cx).read(cx).limit(kind);
+        ask(window, |app| {
+            let limit = tasks().limit(kind);
             let limit = if more { limit + 1 } else { limit - 1 };
-            TaskHub::change_limit(kind, limit, cx)
+            if let Err(error) = tasks().change_limit(kind, limit) {
+                app.notify_error(error);
+            }
         });
-        if let Err(error) = changed {
-            ask(window, |app, cx| app.notify_error(error, cx));
-        }
     }
 
     /// Stops the task.
     pub fn cancel(id: u32, _cx: &mut ModuleCx) {
-        change(|tasks, cx| tasks.cancel(id.into(), cx));
+        act(|| tasks().cancel(id.into()));
     }
 
     /// Runs the task again.
     pub fn retry(id: u32, _cx: &mut ModuleCx) {
-        change(|tasks, cx| tasks.retry(id.into(), cx));
+        act(|| tasks().retry(id.into()));
     }
-}
-
-fn change(f: impl FnOnce(&mut TaskHub, &mut Context<TaskHub>)) {
-    act(|cx| TaskHub::global(cx).update(cx, f));
 }
 
 /// How many tasks there are of each sort.
@@ -149,33 +144,29 @@ fn ordered(mut infos: Vec<TaskInfo>) -> Vec<TaskInfo> {
     infos
 }
 
-fn tasks() -> TasksLook {
-    look(|cx| {
-        let hub = TaskHub::global(cx);
-        let hub = hub.read(cx);
-        let infos = ordered(hub.infos());
-        let Counts {
-            running,
-            queued,
-            finished,
-        } = Counts::of(&infos);
-        let limit = |kind| {
-            let count = hub.limit(kind);
-            Limit {
-                count: count as u32,
-                fewer: count > 1,
-                more: count < MAX_LIMIT,
-            }
-        };
-        TasksLook {
-            rows: infos.iter().map(task).collect(),
-            counts: format!("{running} running · {queued} queued · {finished} finished"),
-            active: running + queued > 0,
-            finished: finished > 0,
-            clones: limit(TaskKind::Clone),
-            pulls: limit(TaskKind::Pull),
+fn look_of() -> TasksLook {
+    let infos = ordered(tasks().infos());
+    let Counts {
+        running,
+        queued,
+        finished,
+    } = Counts::of(&infos);
+    let limit = |kind| {
+        let count = tasks().limit(kind);
+        Limit {
+            count: count as u32,
+            fewer: count > 1,
+            more: count < MAX_LIMIT,
         }
-    })
+    };
+    TasksLook {
+        rows: infos.iter().map(task).collect(),
+        counts: format!("{running} running · {queued} queued · {finished} finished"),
+        active: running + queued > 0,
+        finished: finished > 0,
+        clones: limit(TaskKind::Clone),
+        pulls: limit(TaskKind::Pull),
+    }
 }
 
 /// The folder a task made or works in.

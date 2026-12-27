@@ -4,14 +4,15 @@ use std::sync::Arc;
 use super::SETTLE_AFTER;
 use crate::state::app::Page;
 use crate::state::bench::Bench;
+use crate::state::preview::PreviewFile;
 use crate::state::scroll::ListOffset;
 use dowse_core::engine::facets::FacetKind;
 use dowse_core::engine::repo::RepoInfo;
 
 fn type_query(bench: &mut Bench, text: &'static str) {
-    bench.act(move |this, cx| {
-        this.tab().search_input.set(text);
-        this.run_search(true, cx);
+    bench.act(move |app| {
+        app.tab().search_input.set(text);
+        app.run_search(true);
     });
 }
 
@@ -20,36 +21,36 @@ fn pause(bench: &mut Bench) {
 }
 
 fn pattern(bench: &mut Bench) -> String {
-    bench.read(|this| this.tab().query().pattern)
+    bench.act(|app| app.tab().query().pattern)
 }
 
 fn page(bench: &mut Bench) -> Page {
-    bench.read(|this| this.page)
+    bench.act(|app| app.page.get())
 }
 
 fn back(bench: &mut Bench) {
-    bench.act(|this, cx| this.go_back(cx));
+    bench.act(|app| app.go_back());
 }
 
 fn forward(bench: &mut Bench) {
-    bench.act(|this, cx| this.go_forward(cx));
+    bench.act(|app| app.go_forward());
 }
 
 fn can_go(bench: &mut Bench) -> (bool, bool) {
-    bench.read(|this| (this.can_go_back(), this.can_go_forward()))
+    bench.act(|app| (app.can_go_back(), app.can_go_forward()))
 }
 
 fn show_page(bench: &mut Bench, page: Page) {
-    bench.act(move |this, cx| this.show_page(page, cx));
+    bench.act(move |app| app.show_page(page));
 }
 
 fn toggle_language(bench: &mut Bench, language: &'static str) {
-    bench.act(move |this, cx| this.toggle_facet(FacetKind::Language, language.into(), cx));
+    bench.act(move |app| app.toggle_facet(FacetKind::Language, language.into()));
 }
 
 fn language(bench: &mut Bench) -> Option<String> {
-    bench.read(|this| {
-        let filter = &this.tab().facet_filter;
+    bench.act(|app| {
+        let filter = app.tab().facet_filter.get();
         filter.get(&FacetKind::Language).map(str::to_string)
     })
 }
@@ -70,14 +71,18 @@ fn repo(root: &Path) -> Arc<RepoInfo> {
 
 fn pick(bench: &mut Bench, repo: &Arc<RepoInfo>, path: &'static str, line: usize) {
     let repo = repo.clone();
-    bench.act(move |this, cx| this.pick_hit(repo, path.into(), None, line, cx));
+    bench.act(move |app| {
+        let file = PreviewFile {
+            repo,
+            path: path.into(),
+            language: None,
+        };
+        app.pick_hit(file, line);
+    });
 }
 
 fn previewed(bench: &mut Bench) -> Option<String> {
-    bench.read(|this| {
-        let preview = this.tab().preview.as_ref();
-        preview.map(|preview| preview.path.clone())
-    })
+    bench.act(|app| Some(app.tab().preview.file.get()?.path))
 }
 
 fn search_files(bench: &mut Bench, root: &Path, count: usize) {
@@ -90,20 +95,20 @@ fn search_files(bench: &mut Bench, root: &Path, count: usize) {
 fn search_and_settle(bench: &mut Bench, text: &'static str) {
     type_query(bench, text);
     pause(bench);
-    bench.until("the search", |this| {
-        !this.tab().searching && this.tab().results.is_some()
+    bench.until("the search", |app| {
+        !app.tab().searching.get() && app.tab().results.get().is_some()
     });
 }
 
 fn result_count(bench: &mut Bench) -> usize {
-    bench.read(|this| {
-        let results = this.tab().results.as_ref();
+    bench.act(|app| {
+        let results = app.tab().results.get();
         results.map_or(0, |results| results.visible.len())
     })
 }
 
 fn scroll_top(bench: &mut Bench) -> usize {
-    bench.read(|this| this.tab().scroll.top().index)
+    bench.act(|app| app.tab().scroll.top().index)
 }
 
 #[test]
@@ -113,8 +118,8 @@ fn going_back_scrolls_the_results_back() {
     search_files(&mut bench, dir.path(), 60);
     search_and_settle(&mut bench, "foo");
     assert_eq!(result_count(&mut bench), 60);
-    bench.act(|this, _| {
-        this.tab().scroll.scroll_to(ListOffset {
+    bench.act(|app| {
+        app.tab().scroll.scroll_to(ListOffset {
             index: 40,
             offset: 0.,
         })
@@ -123,13 +128,13 @@ fn going_back_scrolls_the_results_back() {
     search_and_settle(&mut bench, "fo");
     assert_eq!(scroll_top(&mut bench), 0);
     back(&mut bench);
-    bench.until("the search before", |this| !this.tab().searching);
+    bench.until("the search before", |app| !app.tab().searching.get());
     assert_eq!(
         (pattern(&mut bench), scroll_top(&mut bench)),
         ("foo".into(), 40)
     );
     forward(&mut bench);
-    bench.until("the search after", |this| !this.tab().searching);
+    bench.until("the search after", |app| !app.tab().searching.get());
     assert_eq!(
         (pattern(&mut bench), scroll_top(&mut bench)),
         ("fo".into(), 0)
@@ -229,11 +234,11 @@ fn switching_tabs_leaves_repositories_as_a_step_of_the_old_tab() {
     let mut bench = Bench::start();
     type_query(&mut bench, "foo");
     show_page(&mut bench, Page::Repositories);
-    bench.act(|this, cx| this.open_tab(cx));
+    bench.act(|app| app.open_tab());
     assert_eq!(page(&mut bench), Page::Search);
     assert_eq!(can_go(&mut bench), (false, false));
 
-    bench.act(|this, cx| this.activate_tab(0, cx));
+    bench.act(|app| app.activate_tab(0));
     assert_eq!(
         (page(&mut bench), pattern(&mut bench)),
         (Page::Search, "foo".into())
@@ -249,7 +254,7 @@ fn back_still_leaves_repositories_after_the_workspace_changes() {
     pause(&mut bench);
     type_query(&mut bench, "bar");
     show_page(&mut bench, Page::Repositories);
-    bench.act(|this, cx| this.reset_search(cx));
+    bench.act(|app| app.reset_search());
     assert_eq!(can_go(&mut bench), (true, false));
 
     back(&mut bench);
@@ -276,7 +281,7 @@ fn filtering_a_settled_search_is_a_step() {
     forward(&mut bench);
     assert_eq!(language(&mut bench).as_deref(), Some("Rust"));
 
-    bench.act(|this, cx| this.clear_facet(&FacetKind::Language, cx));
+    bench.act(|app| app.clear_facet(&FacetKind::Language));
     back(&mut bench);
     assert_eq!(language(&mut bench).as_deref(), Some("Rust"));
 }
@@ -301,7 +306,7 @@ fn clearing_a_filter_that_is_not_set_is_no_step() {
     let mut bench = Bench::start();
     type_query(&mut bench, "foo");
     pause(&mut bench);
-    bench.act(|this, cx| this.clear_facet(&FacetKind::Language, cx));
+    bench.act(|app| app.clear_facet(&FacetKind::Language));
     assert_eq!(can_go(&mut bench), (false, false));
 }
 
@@ -342,7 +347,7 @@ fn searching_again_in_the_background_does_not_delay_the_step() {
     type_query(&mut bench, "foo");
     for _ in 0..3 {
         bench.pass(SETTLE_AFTER / 2);
-        bench.act(|this, cx| this.schedule_search(true, cx));
+        bench.act(|app| app.schedule_search(true));
     }
     type_query(&mut bench, "bar");
     assert_eq!(can_go(&mut bench), (true, false));

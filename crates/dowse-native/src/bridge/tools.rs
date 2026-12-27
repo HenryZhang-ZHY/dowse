@@ -2,8 +2,9 @@
 
 use nsh_core::prelude::*;
 
-use crate::entity::{Context, act, look};
-use crate::state::devtools::{self, DevTools, Page};
+use crate::state::devtools;
+use crate::state::devtools::{DevTools, Metrics, Page};
+use crate::state::work::act;
 use dowse_core::cli::output;
 use dowse_core::diagnostics::log::{LogLevel, format_time};
 use dowse_core::diagnostics::metrics::{MetricsSnapshot, SearchRecord, TimingSummary};
@@ -66,9 +67,9 @@ impl Tools {
     /// The window's toolbars.
     pub fn look(_cx: &mut ModuleCx) -> Memo<ToolsLook> {
         view(|tools| ToolsLook {
-            page: tools.page,
-            level: tools.level.name().into(),
-            follow: tools.follow,
+            page: tools.page.get(),
+            level: tools.level.get().name().into(),
+            follow: tools.follow.get(),
             records: format!(
                 "{} of {} records",
                 output::number(tools.shown_count()),
@@ -79,12 +80,17 @@ impl Tools {
 
     /// How the app does.
     pub fn metrics(_cx: &mut ModuleCx) -> Memo<MetricsLook> {
-        view(metrics)
+        view(|tools| tools.metrics.with(metrics))
     }
 
     /// The latest searches, newest first.
     pub fn searches(_cx: &mut ModuleCx) -> Memo<Vec<SearchLook>> {
-        view(|tools| tools.snapshot.recent_searches.iter().map(search).collect())
+        view(|tools| {
+            tools.metrics.with(|metrics| {
+                let searches = metrics.snapshot.recent_searches.iter();
+                searches.map(search).collect()
+            })
+        })
     }
 
     /// The levels a record can have, the most severe first.
@@ -95,47 +101,41 @@ impl Tools {
 
     /// Shows a page.
     pub fn show_page(page: Page, _cx: &mut ModuleCx) {
-        change(|tools, cx| tools.show_page(page, cx));
+        change(|tools| tools.page.set(page));
     }
 
     /// Hides records less severe than `level`.
     pub fn set_level(level: String, _cx: &mut ModuleCx) {
         let level = LogLevel::ALL.into_iter().find(|one| one.name() == level);
         if let Some(level) = level {
-            change(|tools, cx| tools.set_level(level, cx));
+            change(|tools| tools.level.set(level));
         }
     }
 
     /// Keeps the newest record in view, or no longer.
     pub fn toggle_follow(_cx: &mut ModuleCx) {
-        change(|tools, cx| tools.set_follow(!tools.follow, cx));
+        change(|tools| tools.follow.update(|follow| *follow = !*follow));
     }
 
     /// Copies the status, metrics and latest log records.
     pub fn copy_diagnostics(_cx: &mut ModuleCx) {
-        change(|tools, cx| tools.copy_diagnostics(cx));
+        change(|tools| tools.copy_diagnostics());
     }
 
     /// Shows the log file in the file manager.
     pub fn show_log_file(_cx: &mut ModuleCx) {
-        change(|tools, cx| tools.show_log_file(cx));
+        change(|tools| tools.show_log_file());
     }
 }
 
-fn view<T: Default + Clone + PartialEq + 'static>(read: fn(&DevTools) -> T) -> Memo<T> {
-    super::kept(move || {
-        look(|cx| {
-            devtools::current(cx)
-                .map(|tools| read(&tools.read(cx)))
-                .unwrap_or_default()
-        })
-    })
+fn view<T: Default + Clone + PartialEq + 'static>(read: fn(DevTools) -> T) -> Memo<T> {
+    super::kept(move || devtools().current().map(read).unwrap_or_default())
 }
 
-fn change(f: impl FnOnce(&mut DevTools, &mut Context<DevTools>)) {
-    act(|cx| {
-        if let Some(tools) = devtools::current(cx) {
-            tools.update(cx, f);
+fn change(f: impl FnOnce(DevTools)) {
+    act(|| {
+        if let Some(tools) = devtools().current() {
+            f(tools);
         }
     });
 }
@@ -152,19 +152,19 @@ fn timing(timing: &TimingSummary) -> String {
     )
 }
 
-fn metrics(tools: &DevTools) -> MetricsLook {
-    let requests = tools.snapshot.requests.iter();
+fn metrics(metrics: &Metrics) -> MetricsLook {
+    let requests = metrics.snapshot.requests.iter();
     let requests: Vec<String> = requests
         .map(|(kind, count)| format!("{kind}: {count}"))
         .collect();
     MetricsLook {
-        tiles: tiles(&tools.snapshot),
+        tiles: tiles(&metrics.snapshot),
         requests: if requests.is_empty() {
             "none yet".into()
         } else {
             requests.join(" · ")
         },
-        repositories: tools
+        repositories: metrics
             .repos
             .iter()
             .map(|repo| OpenRepository {

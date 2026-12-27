@@ -137,7 +137,10 @@ a self-update.
 
 What the pages stand on, exported to them as the module `dowse-native`:
 
-- `src/state/`: What the app knows and does.
+- `src/state/`: What the app knows and does, kept in nsh's signals. What changes on its own
+  is a signal of its own, so a binding follows only what it reads. Each type is a small
+  handle to copy into closures and tasks; `mod.rs` hands out the services all windows share.
+  A window and a tab each own what they made, their tasks too, which end when it closes.
   - `windows.rs`: The windows, their positions, and restoring them.
   - `hub.rs`: Repositories shared by all windows, their watchers and index queues.
   - `app.rs`, `tabs.rs`, `history.rs`: A window's search, its tabs, and going back and forward.
@@ -147,13 +150,11 @@ What the pages stand on, exported to them as the module `dowse-native`:
   - `commands.rs`: The one table of commands and their keys.
   - `remote.rs`: Answers the command line.
   - `devtools.rs`: The developer tools.
+  - `work.rs`: Changing the state in one step, and tasks that replace the one before.
 - `src/bridge/`: The state as the pages see it: plain values to follow, and requests.
 - `src/components/`: What has to keep up with thousands of rows or with typing: the
   snippets, the results table, the preview's text, the GitHub list, the log, and the
   input boxes.
-- `src/entity.rs`: Shared state outside any page: entities, their notifications and tasks.
-  Reading an entity follows all of it. An `effect` that acts on one value has to follow a
-  `computed` of that value, or it acts on every change.
 - `src/system.rs`: The clipboard, file dialogs, other programs and quitting.
 - `assets/icons/`: The icons, from [Lucide](https://lucide.dev).
 

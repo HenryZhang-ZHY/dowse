@@ -1,26 +1,22 @@
 //! The log's records in the developer tools.
 
-use std::cell::Cell;
-
 use nsh_core::prelude::*;
 
 use super::ui::*;
-use crate::entity::look;
-use crate::state::devtools::{self, DevTools};
+use crate::state::devtools;
 use dowse_core::diagnostics::log::{LogEntry, LogLevel, format_time};
 
 /// The log's records as they are written, the newest last.
 #[component]
 pub fn LogRecords() -> impl IntoElement {
-    let Some(tools) = look(devtools::current) else {
+    let Some(tools) = devtools().current() else {
         return view();
     };
-    let tools = stored(tools);
     let area = element_ref();
-    let shown = Cell::new(0);
+    let shown = computed(move || tools.shown_count());
     effect(move || {
-        let (follow, count) = tools.get().get(|tools| (tools.follow, tools.shown_count()));
-        if follow && shown.replace(count) != count {
+        shown.get();
+        if tools.follow.get() {
             nsh_core::element::after_render(move || area.scroll_to_end(false));
         }
     });
@@ -30,15 +26,12 @@ pub fn LogRecords() -> impl IntoElement {
         .min_h_0()
         .child(
             list(
-                move || tools.get().get(DevTools::shown_count),
+                move || shown.get(),
                 move |at| {
                     region(
                         move || {
-                            tools.get().get(|tools| {
-                                let index = at.index();
-                                let entry = tools.shown_entry(index)?.clone();
-                                Some((index, entry))
-                            })
+                            let index = at.index();
+                            Some((index, tools.shown_entry(index)?))
                         },
                         |entry| entry.map(|(index, entry)| record(index, entry)),
                     )

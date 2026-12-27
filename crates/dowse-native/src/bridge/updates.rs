@@ -4,10 +4,11 @@ use std::time::SystemTime;
 
 use nsh_core::prelude::*;
 
-use crate::entity::look;
-use crate::state::updates::{Install, UpdateHub, automatic_note};
+use crate::state::updates;
+use crate::state::updates::{Install, automatic_note};
 use dowse_core::app::format;
 use dowse_core::engine::update::install::Progress;
+use dowse_core::engine::update::release::current_version;
 
 /// Updates of dowse.
 #[module]
@@ -55,68 +56,65 @@ pub struct UpdatesLook {
 impl Updates {
     /// How things stand.
     pub fn look(_cx: &mut ModuleCx) -> Memo<UpdatesLook> {
-        super::kept(updates)
+        super::kept(look_of)
     }
 }
 
-fn updates() -> UpdatesLook {
-    look(|cx| {
-        let automatic = automatic_note(cx).to_string();
-        let hub = UpdateHub::global(cx);
-        let hub = hub.read(cx);
-        let base = UpdatesLook {
-            current: hub.current().to_string(),
-            automatic,
-            ..Default::default()
-        };
-        let Some(release) = hub.newer() else {
-            let error = hub.check_error().map(str::to_string);
-            return UpdatesLook {
-                standing: match &error {
-                    _ if hub.checking() => Standing::Checking,
-                    Some(_) => Standing::CheckFailed,
-                    None => Standing::UpToDate,
-                },
-                error,
-                checked: hub
-                    .checked_at()
-                    .map(|at| format::ago(at, SystemTime::now())),
-                ..base
-            };
-        };
-        let version = release.version.to_string();
-        match hub.install_state() {
-            Install::Done(version) => UpdatesLook {
-                standing: Standing::Installed,
-                version: version.to_string(),
-                restarting: hub.restarting(),
-                ..base
+fn look_of() -> UpdatesLook {
+    let automatic = automatic_note().to_string();
+    let hub = updates();
+    let base = UpdatesLook {
+        current: current_version().to_string(),
+        automatic,
+        ..Default::default()
+    };
+    let Some(release) = hub.newer() else {
+        let error = hub.check_error();
+        return UpdatesLook {
+            standing: match &error {
+                _ if hub.checking() => Standing::Checking,
+                Some(_) => Standing::CheckFailed,
+                None => Standing::UpToDate,
             },
-            Install::Running(progress) => {
-                let (fraction, progress) = how_far(progress);
-                UpdatesLook {
-                    standing: Standing::Installing,
-                    version,
-                    fraction,
-                    progress,
-                    ..base
-                }
-            }
-            state => UpdatesLook {
-                standing: Standing::Available,
+            error,
+            checked: hub
+                .checked_at()
+                .map(|at| format::ago(at, SystemTime::now())),
+            ..base
+        };
+    };
+    let version = release.version.to_string();
+    match hub.install_state() {
+        Install::Done(version) => UpdatesLook {
+            standing: Standing::Installed,
+            version: version.to_string(),
+            restarting: hub.restarting(),
+            ..base
+        },
+        Install::Running(progress) => {
+            let (fraction, progress) = how_far(&progress);
+            UpdatesLook {
+                standing: Standing::Installing,
                 version,
-                notes: release.notes.clone(),
-                page: release.page.clone(),
-                skipped: hub.offer().is_none(),
-                cannot_install: hub.cannot_install().map(str::to_string),
-                error: match state {
-                    Install::Failed(error) => Some(error.clone()),
-                    _ => None,
-                },
+                fraction,
+                progress,
                 ..base
-            },
+            }
         }
-    })
+        state => UpdatesLook {
+            standing: Standing::Available,
+            version,
+            notes: release.notes,
+            page: release.page,
+            skipped: hub.offer().is_none(),
+            cannot_install: hub.cannot_install(),
+            error: match state {
+                Install::Failed(error) => Some(error),
+                _ => None,
+            },
+            ..base
+        },
+    }
 }
 
 /// How far the install is, of 1 when that is known, and in words.

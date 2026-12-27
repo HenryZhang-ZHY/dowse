@@ -72,6 +72,7 @@ pub struct TaskInfo {
     pub finished_at: Option<u64>,
 }
 
+#[derive(Clone)]
 struct Entry<J> {
     info: TaskInfo,
     /// Taken when the task starts.
@@ -87,6 +88,7 @@ pub struct Started<J> {
     pub cancel: Arc<AtomicBool>,
 }
 
+#[derive(Clone)]
 pub struct TaskList<J> {
     entries: Vec<Entry<J>>,
     next_id: u64,

@@ -8,7 +8,6 @@ use nsh_core::prelude::*;
 
 use super::ui::{region, theme};
 use super::{Win, WindowProps, of_window};
-use crate::entity::Entity;
 use crate::state::table::{ResultsTable, width};
 use dowse_core::engine::table::ColumnKind;
 
@@ -60,14 +59,14 @@ fn sort(table: &ResultsTable) -> Option<DataTableSort> {
 pub fn MatchTable(props: WindowProps) -> impl IntoElement {
     of_window(props.window, |win| {
         view().flex_1().min_h_0().child(region(
-            move || win.get(|app| app.tab().table.clone()),
-            move |rows| rows.map(|rows| table(win, rows)),
+            move || win.get(|app| app.tab().table.with(Option::is_some)),
+            move |shown| shown.then(|| table(win)),
         ))
     })
 }
 
-fn table(win: Win, table: Entity<ResultsTable>) -> impl IntoElement {
-    let columns = table.get(columns);
+fn table(win: Win) -> impl IntoElement {
+    let table = move || win.get(|app| app.tab().table.get());
     let mut classes = DataTableClasses::default();
     classes.header = Some("border-b border-border bg-secondary".into());
     classes.header_cell = Some("px-2".into());
@@ -75,7 +74,6 @@ fn table(win: Win, table: Entity<ResultsTable>) -> impl IntoElement {
     classes.cell = Some("px-2".into());
     classes.row_odd = Some("bg-secondary/50".into());
     classes.row_hover = Some("bg-accent".into());
-    let (data, sorted, sorting) = (table.clone(), table.clone(), table);
     view().flex_1().min_h_0().px_4().pb_3().child(
         data_table()
             .flex_1()
@@ -84,9 +82,9 @@ fn table(win: Win, table: Entity<ResultsTable>) -> impl IntoElement {
             .border_color(theme::border())
             .overflow_hidden()
             .accessibility_label("Matching lines")
-            .columns(columns)
-            .data(move || data.get(rows))
-            .sort(move || sorted.get(sort))
+            .columns(move || table().as_ref().map(columns).unwrap_or_default())
+            .data(move || table().as_ref().map_or_else(|| DataTableRows::new(0), rows))
+            .sort(move || table().as_ref().and_then(sort))
             .row_height(px(28.))
             .font_size(px(13.))
             .stripe(true)
@@ -94,13 +92,15 @@ fn table(win: Win, table: Entity<ResultsTable>) -> impl IntoElement {
             .classes(classes)
             // The table's own order of steps: up, down, then as found.
             .on_sort_change(move |change: &Option<DataTableSort>| {
-                let column = match change {
-                    Some(sort) => column_of(&sort.key),
-                    None => sorting.get(|table| table.sort().map(|(column, _)| column)),
-                };
-                if let Some(column) = column {
-                    sorting.act(|table, cx| table.cycle_sort(column, cx));
-                }
+                win.act(|app| {
+                    let column = match change {
+                        Some(sort) => column_of(&sort.key),
+                        None => app.tab().sort.get().map(|(column, _)| column),
+                    };
+                    if let Some(column) = column {
+                        app.sort_table(column);
+                    }
+                });
             })
             .on_row_press(move |press: &DataTablePress| {
                 let editor = if cfg!(target_os = "macos") {
@@ -109,7 +109,7 @@ fn table(win: Win, table: Entity<ResultsTable>) -> impl IntoElement {
                     press.control
                 };
                 let open = editor || press.clicks > 1;
-                win.act(|app, cx| app.pick_row(press.row as usize, open, cx));
+                win.act(|app| app.pick_row(press.row as usize, open));
             }),
     )
 }

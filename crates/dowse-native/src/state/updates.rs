@@ -9,15 +9,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use crate::entity::*;
 use semver::Version;
 
+use nsh_core::prelude::*;
+
 use crate::state::app::{Dialog, SearchApp};
-use crate::state::hub::RepoHub;
-use crate::state::tasks::TaskHub;
-use crate::state::windows::Windows;
+use crate::state::work::{act, background, spawn_detached};
+use crate::state::{hub, tasks, updates, windows};
 use dowse_core::app::format;
-use dowse_core::engine::settings::UpdateSettings;
+use dowse_core::engine::config::ConfigDir;
 use dowse_core::engine::update::client::Client;
 use dowse_core::engine::update::install::{self, Installation, Progress};
 use dowse_core::engine::update::release::{Release, Source, current_version};
@@ -44,31 +44,34 @@ pub enum Install {
     Done(Version),
 }
 
+#[derive(Clone, Copy)]
 pub struct UpdateHub {
-    file: PathBuf,
-    /// Where downloads are unpacked.
-    work_dir: PathBuf,
-    state: UpdateState,
-    /// Set when the update file could not be read, so it is never overwritten.
-    locked: bool,
-    current: Version,
-    /// Where the running program is installed, or why it cannot be updated.
-    installation: Result<Installation, String>,
-    checking: bool,
+    place: Stored<Place>,
+    state: Signal<UpdateState>,
+    checking: Signal<bool>,
     /// Why the last look failed.
-    check_error: Option<String>,
-    install: Install,
-    cancel: Arc<AtomicBool>,
+    check_error: Signal<Option<String>>,
+    install: Signal<Install>,
+    /// Stops the install running.
+    cancel: Stored<Arc<AtomicBool>>,
     /// The installed version is being started, and this one quits once it has.
-    restarting: bool,
-    _schedule: Task<()>,
+    restarting: Signal<bool>,
 }
 
-struct GlobalUpdates(Entity<UpdateHub>);
+/// What stays the same while the app runs.
+#[derive(Clone)]
+struct Place {
+    file: PathBuf,
+    /// Set when the update file could not be read, so it is never overwritten.
+    locked: bool,
+    /// Where downloads are unpacked.
+    work_dir: PathBuf,
+    /// Where the running program is installed, or why it cannot be updated.
+    installation: Result<Installation, String>,
+}
 
 impl UpdateHub {
-    pub fn init(cx: &mut App) {
-        let config = Windows::config(cx);
+    pub fn new(config: &ConfigDir) -> Self {
         let (state, locked) = match UpdateState::load(&config.update_file()) {
             Ok(state) => (state, false),
             Err(error) => {
@@ -84,146 +87,130 @@ impl UpdateHub {
             Err(error) => log::info!("updates cannot be installed: {error}"),
         }
         std::fs::remove_dir_all(config.updates_dir()).ok();
-        let hub = cx.new(|cx| Self {
-            file: config.update_file(),
-            work_dir: config.updates_dir(),
-            state,
-            locked,
-            current: current_version(),
-            installation,
-            checking: false,
-            check_error: None,
-            install: Install::Idle,
-            cancel: Arc::default(),
-            restarting: false,
-            _schedule: Self::schedule(cx),
+        let hub = Self {
+            place: stored(Place {
+                file: config.update_file(),
+                locked,
+                work_dir: config.updates_dir(),
+                installation,
+            }),
+            state: signal(state),
+            checking: signal(false),
+            check_error: signal(None),
+            install: signal(Install::Idle),
+            cancel: stored(Arc::default()),
+            restarting: signal(false),
+        };
+        spawn(async move {
+            timer(FIRST_CHECK).await;
+            loop {
+                act(|| hub.check_if_due());
+                timer(SCHEDULE_INTERVAL).await;
+            }
         });
-        cx.set_global(GlobalUpdates(hub));
-    }
-
-    pub fn global(cx: &App) -> Entity<Self> {
-        cx.global(|global: &GlobalUpdates| global.0.clone())
+        hub
     }
 
     // ----- reading ---------------------------------------------------------------
 
     /// The release to suggest: newer than this one, and not skipped.
-    pub fn offer(&self) -> Option<&Release> {
-        self.state.offer(&self.current)
+    pub fn offer(self) -> Option<Release> {
+        self.state
+            .with(|state| state.offer(&current_version()).cloned())
     }
 
     /// The latest release when it is newer than this one, skipped or not.
-    pub fn newer(&self) -> Option<&Release> {
-        self.state.newer_than(&self.current)
-    }
-
-    pub fn current(&self) -> &Version {
-        &self.current
+    pub fn newer(self) -> Option<Release> {
+        self.state
+            .with(|state| state.newer_than(&current_version()).cloned())
     }
 
     /// Whether dowse looks for updates on its own: the `updates.check` setting.
-    pub fn automatic(cx: &App) -> bool {
-        RepoHub::global(cx).read(cx).settings().updates.check()
+    pub fn automatic(self) -> bool {
+        hub().settings().updates.check()
     }
 
-    pub fn checking(&self) -> bool {
-        self.checking
+    pub fn checking(self) -> bool {
+        self.checking.get()
     }
 
-    pub fn check_error(&self) -> Option<&str> {
-        self.check_error.as_deref()
+    pub fn check_error(self) -> Option<String> {
+        self.check_error.get()
     }
 
-    pub fn checked_at(&self) -> Option<SystemTime> {
-        self.state.checked_at()
+    pub fn checked_at(self) -> Option<SystemTime> {
+        self.state.with(UpdateState::checked_at)
     }
 
-    pub fn install_state(&self) -> &Install {
-        &self.install
+    pub fn install_state(self) -> Install {
+        self.install.get()
     }
 
     /// Why an update cannot be installed here, if it cannot.
-    pub fn cannot_install(&self) -> Option<&str> {
-        self.installation.as_ref().err().map(String::as_str)
+    pub fn cannot_install(self) -> Option<String> {
+        self.place.with(|place| place.installation.clone().err())
+    }
+
+    pub fn restarting(self) -> bool {
+        self.restarting.get()
     }
 
     // ----- changing ----------------------------------------------------------------
 
     /// Turn looking for updates on its own on or off, and look now when
     /// turned on and a look is due.
-    pub fn set_automatic(automatic: bool, cx: &mut App) -> Result<(), String> {
-        let settings = UpdateSettings {
-            check: (!automatic).then_some(false),
-        };
-        RepoHub::global(cx)
-            .update(cx, |hub, cx| hub.set_update_settings(settings, cx))
+    pub fn set_automatic(self, automatic: bool) -> Result<(), String> {
+        let mut settings = hub().settings();
+        settings.updates.check = (!automatic).then_some(false);
+        hub()
+            .set_settings(settings)
             .map_err(|error| format!("Could not save the settings: {error:#}"))?;
-        Self::global(cx).update(cx, |this, cx| {
-            if this.is_due(cx) {
-                this.check(cx);
-            }
-            cx.notify();
-        });
+        self.check_if_due();
         Ok(())
     }
 
     /// Stop offering the newer release.
-    pub fn skip(&mut self, cx: &mut Context<Self>) {
+    pub fn skip(self) {
         if let Some(release) = self.newer() {
             log::info!("skipping dowse {}", release.version);
-            self.state.skipped = Some(release.version.clone());
+            self.state
+                .update(|state| state.skipped = Some(release.version));
             self.save();
-            cx.notify();
         }
     }
 
-    fn save(&self) {
-        if self.locked {
+    fn save(self) {
+        let place = self.place.get();
+        if place.locked {
             return;
         }
-        if let Err(error) = self.state.save(&self.file) {
+        if let Err(error) = self.state.with(|state| state.save(&place.file)) {
             log::warn!("could not save the update file: {error:#}");
         }
     }
 
     // ----- looking -------------------------------------------------------------------
 
-    fn schedule(cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn(async move |this, cx| {
-            cx.timer(FIRST_CHECK).await;
-            loop {
-                let alive = this.update(cx, |this, cx| {
-                    if this.is_due(cx) {
-                        this.check(cx);
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-                cx.timer(SCHEDULE_INTERVAL).await;
-            }
-        })
-    }
-
-    /// Whether a scheduled look is due. A failed one is tried again on the
-    /// next round of the schedule.
-    fn is_due(&self, cx: &App) -> bool {
-        RELEASED_BUILD
-            && Self::automatic(cx)
-            && !self.locked
-            && !self.checking
-            && self.state.is_due(SystemTime::now())
+    /// Do a scheduled look when one is due. A failed one is tried again on
+    /// the next round of the schedule.
+    fn check_if_due(self) {
+        if RELEASED_BUILD
+            && self.automatic()
+            && !self.place.with(|place| place.locked)
+            && self.state.with(|state| state.is_due(SystemTime::now()))
+        {
+            self.check();
+        }
     }
 
     /// Ask GitHub for the latest release, on a thread of its own.
-    pub fn check(&mut self, cx: &mut Context<Self>) {
-        if self.checking {
+    pub fn check(self) {
+        if self.checking() {
             return;
         }
-        self.checking = true;
-        self.check_error = None;
-        cx.notify();
-        let mut state = self.state.clone();
+        self.checking.set(true);
+        self.check_error.set(None);
+        let mut state = self.state.get();
         let (sender, receiver) = async_channel::bounded(1);
         std::thread::Builder::new()
             .name("update check".into())
@@ -236,74 +223,78 @@ impl UpdateHub {
                 sender.send_blocking(result).ok();
             })
             .expect("a thread for the update check");
-        cx.spawn(async move |this, cx| {
+        spawn_detached(async move {
             let result = receiver
                 .recv()
                 .await
                 .unwrap_or_else(|_| Err("the check stopped unexpectedly".into()));
-            this.update(cx, |this, cx| this.checked(result, cx)).ok();
-        })
-        .detach();
+            act(|| self.checked(result));
+        });
     }
 
-    fn checked(&mut self, result: Result<UpdateState, String>, cx: &mut Context<Self>) {
-        self.checking = false;
+    fn checked(self, result: Result<UpdateState, String>) {
+        self.checking.set(false);
         match result {
             Ok(answer) => {
                 // What the user chose while GitHub was being asked stands.
-                self.state = UpdateState {
-                    skipped: self.state.skipped.clone(),
-                    ..answer
-                };
+                self.state.update(|state| {
+                    *state = UpdateState {
+                        skipped: state.skipped.take(),
+                        ..answer
+                    }
+                });
                 self.save();
                 match self.newer() {
                     Some(release) => log::info!("dowse {} is available", release.version),
-                    None => log::info!("dowse {} is up to date", self.current),
+                    None => log::info!("dowse {} is up to date", current_version()),
                 }
             }
             Err(error) => {
                 log::warn!("could not look for updates: {error}");
-                self.check_error = Some(error);
+                self.check_error.set(Some(error));
             }
         }
-        cx.notify();
     }
 
     // ----- installing ------------------------------------------------------------------
 
     /// Download the newer release and install it over this one, on a thread
     /// of its own.
-    pub fn install(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.install, Install::Running(_) | Install::Done(_)) {
+    pub fn install(self) {
+        if matches!(self.install_state(), Install::Running(_) | Install::Done(_)) {
             return;
         }
-        let Some(release) = self.newer().cloned() else {
+        let Some(release) = self.newer() else {
             return;
         };
-        let installation = match &self.installation {
-            Ok(installation) => installation.clone(),
+        let place = self.place.get();
+        let installation = match place.installation {
+            Ok(installation) => installation,
             Err(error) => {
-                self.install = Install::Failed(error.clone());
-                cx.notify();
+                self.install.set(Install::Failed(error));
                 return;
             }
         };
-        log::info!("installing dowse {} over {}", release.version, self.current);
+        log::info!(
+            "installing dowse {} over {}",
+            release.version,
+            current_version()
+        );
         let cancel = Arc::new(AtomicBool::new(false));
-        self.cancel = cancel.clone();
-        self.install = Install::Running(Progress::Downloading {
+        self.cancel.replace(cancel.clone());
+        self.install.set(Install::Running(Progress::Downloading {
             done: 0,
             total: None,
-        });
-        cx.notify();
+        }));
 
         enum Message {
             Progress(Progress),
             Finished(Result<(), String>),
         }
         let (sender, receiver) = async_channel::unbounded();
-        let work_dir = self.work_dir.join(&release.tag);
+        let work_dir = place.work_dir.join(&release.tag);
         let version = release.version.clone();
+        let stop = cancel.clone();
         std::thread::Builder::new()
             .name("update install".into())
             .spawn(move || {
@@ -313,7 +304,7 @@ impl UpdateHub {
                     &release,
                     &installation,
                     &work_dir,
-                    &cancel,
+                    &stop,
                     |progress| {
                         sender.send_blocking(Message::Progress(progress)).ok();
                     },
@@ -322,99 +313,83 @@ impl UpdateHub {
                 sender.send_blocking(Message::Finished(result)).ok();
             })
             .expect("a thread for the update");
-        cx.spawn(async move |this, cx| {
+        spawn_detached(async move {
             let result = loop {
                 match receiver.recv().await {
                     Ok(Message::Progress(progress)) => {
-                        let alive = this.update(cx, |this, cx| {
-                            this.install = Install::Running(progress);
-                            cx.notify();
-                        });
-                        if alive.is_err() {
-                            return;
-                        }
+                        self.install.set(Install::Running(progress));
                     }
                     Ok(Message::Finished(result)) => break result,
                     Err(_) => break Err("the update stopped unexpectedly".into()),
                 }
             };
-            this.update(cx, |this, cx| {
-                this.install = match result {
-                    Ok(()) => {
-                        log::info!("installed dowse {version}; it runs after a restart");
-                        Install::Done(version)
-                    }
-                    Err(error) if this.cancel.load(Ordering::Relaxed) => {
-                        log::info!("the update was cancelled ({error})");
-                        Install::Idle
-                    }
-                    Err(error) => {
-                        log::warn!("could not install dowse {version}: {error}");
-                        Install::Failed(error)
-                    }
-                };
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+            self.install.set(match result {
+                Ok(()) => {
+                    log::info!("installed dowse {version}; it runs after a restart");
+                    Install::Done(version)
+                }
+                Err(error) if cancel.load(Ordering::Relaxed) => {
+                    log::info!("the update was cancelled ({error})");
+                    Install::Idle
+                }
+                Err(error) => {
+                    log::warn!("could not install dowse {version}: {error}");
+                    Install::Failed(error)
+                }
+            });
+        });
     }
 
-    pub fn cancel_install(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-
-    pub fn restarting(&self) -> bool {
-        self.restarting
+    pub fn cancel_install(self) {
+        self.cancel
+            .with(|cancel| cancel.store(true, Ordering::Relaxed));
     }
 
     /// Quit, starting the installed version to take over with the same
     /// windows. Refused while clones or pulls run, which quitting would cut off.
-    pub fn restart(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        if self.restarting {
+    pub fn restart(self) -> Result<(), String> {
+        if self.restarting() {
             return Ok(());
         }
-        let program = match &self.installation {
-            Ok(installation) => installation.program(),
-            Err(error) => return Err(error.clone()),
-        };
-        if TaskHub::keeps_app_running(cx) {
+        let program = self.place.get().installation?.program();
+        if tasks().keeps_app_running() {
             return Err(
                 "Clones or pulls are running. Restart once they finish, or cancel them first."
                     .into(),
             );
         }
-        Windows::save_now(cx);
-        let background = Windows::count(cx) == 0;
+        windows().save_now();
+        let in_background = windows().count() == 0;
         log::info!("restarting into {}", program.display());
-        self.restarting = true;
-        cx.notify();
-        // Starting a program just written can take seconds on Windows while
-        // it is scanned for viruses; the windows stay responsive meanwhile.
-        let start = cx.background_spawn(move || launch::start_taking_over(&program, background));
-        cx.spawn(async move |this, cx| match start.await {
-            Ok(()) => cx.update(|_| crate::system::quit()),
-            Err(error) => {
-                log::warn!("could not start the new version: {error}");
-                this.update(cx, |this, cx| {
-                    this.restarting = false;
-                    this.install =
-                        Install::Failed(format!("Could not start the new version: {error}"));
-                    cx.notify();
-                })
-                .ok();
+        self.restarting.set(true);
+        spawn_detached(async move {
+            // Starting a program just written can take seconds on Windows
+            // while it is scanned for viruses; the windows stay
+            // responsive meanwhile.
+            let started =
+                background(move || launch::start_taking_over(&program, in_background)).await;
+            match started {
+                Ok(()) => crate::system::quit(),
+                Err(error) => {
+                    log::warn!("could not start the new version: {error}");
+                    act(|| {
+                        self.restarting.set(false);
+                        self.install.set(Install::Failed(format!(
+                            "Could not start the new version: {error}"
+                        )));
+                    });
+                }
             }
-        })
-        .detach();
+        });
         Ok(())
     }
 }
 
 impl SearchApp {
     /// Look for an update now, showing what is found.
-    pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        UpdateHub::global(cx).update(cx, |hub, cx| hub.check(cx));
-        self.show_dialog(Dialog::Updates, cx);
+    pub fn check_for_updates(self) {
+        updates().check();
+        self.show_dialog(Dialog::Updates);
     }
 }
 
@@ -431,10 +406,10 @@ pub fn progress_text(progress: &Progress) -> String {
 }
 
 /// Whether dowse looks on its own, and where to change it.
-pub fn automatic_note(cx: &App) -> &'static str {
+pub fn automatic_note() -> &'static str {
     if !RELEASED_BUILD {
         "This build is from source, so dowse does not look for updates on its own."
-    } else if UpdateHub::automatic(cx) {
+    } else if updates().automatic() {
         "dowse looks for updates once a day. Turn it off in Help > Check for Updates \
          Automatically, or with `dowse settings set updates.check false`."
     } else {

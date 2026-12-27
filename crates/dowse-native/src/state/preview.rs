@@ -7,30 +7,49 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::entity::*;
+use nsh_core::prelude::*;
 
 use crate::state::app::{SearchApp, full_path};
+use crate::state::tabs::SearchTab;
+use crate::state::work::{Slot, act, background};
 use dowse_core::engine::preview::{self, FilePreview};
 use dowse_core::engine::repo::RepoInfo;
 use dowse_core::engine::search::FileMatch;
 
+/// The preview of a tab. The cursor is apart from the file, which stays as
+/// it is while the cursor moves.
+#[derive(Clone, Copy)]
 pub struct Preview {
+    /// None while nothing is previewed; the rest means nothing then.
+    pub file: Signal<Option<PreviewFile>>,
+    pub state: Signal<PreviewState>,
+    /// The cursor, as a byte offset into the text.
+    cursor: Signal<usize>,
+    /// Counts the times the cursor was put somewhere from outside the
+    /// editor, which then scrolls to it.
+    reveals: Signal<u64>,
+    /// Where to go once the file is loaded.
+    target: Signal<Option<RevealTarget>>,
+    load: Slot,
+}
+
+/// A file that is previewed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PreviewFile {
     pub repo: Arc<RepoInfo>,
     /// Relative to the repository root, `/`-separated.
     pub path: String,
     pub language: Option<&'static str>,
-    pub state: PreviewState,
-    /// Where to go once the file is loaded.
-    target: Option<RevealTarget>,
-    /// The cursor, as a byte offset into the text.
-    cursor: usize,
-    /// Counts the times the cursor was put somewhere from outside the
-    /// editor, which then scrolls to it.
-    reveals: u64,
-    task: Option<Task<()>>,
 }
 
-#[derive(Clone, Copy)]
+impl PreviewFile {
+    /// Whether this is `path` of the repository `repo`.
+    fn is(&self, repo: &RepoInfo, path: &str) -> bool {
+        self.repo.id == repo.id && self.path == path
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum RevealTarget {
     Line(usize),
     Offset(usize),
@@ -49,84 +68,136 @@ impl RevealTarget {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub enum PreviewState {
     Loading,
     Ready(Arc<FilePreview>),
     Failed(String),
 }
 
+/// The same preview, whatever it shows.
+impl PartialEq for Preview {
+    fn eq(&self, other: &Self) -> bool {
+        self.file == other.file
+    }
+}
+
 impl Preview {
-    fn shows(&self, repo: &RepoInfo, path: &str) -> bool {
-        self.repo.id == repo.id && self.path == path
-    }
-
-    pub fn shows_file(&self, file: &FileMatch) -> bool {
-        self.shows(&file.repo, &file.path)
-    }
-
-    pub fn loaded(&self) -> Option<&Arc<FilePreview>> {
-        match &self.state {
-            PreviewState::Ready(loaded) => Some(loaded),
-            _ => None,
+    pub fn new() -> Self {
+        Self {
+            file: signal(None),
+            state: signal(PreviewState::Loading),
+            cursor: signal(0),
+            reveals: signal(0),
+            target: signal(None),
+            load: Slot::new(),
         }
     }
 
-    pub fn current_line(&self) -> usize {
-        match (self.loaded(), self.target) {
-            (Some(file), _) => file.line_at_offset(self.cursor),
+    /// Preview nothing.
+    pub fn close(self) {
+        self.load.stop();
+        self.file.set(None);
+    }
+
+    fn shows(self, repo: &RepoInfo, path: &str) -> bool {
+        self.file
+            .with(|file| file.as_ref().is_some_and(|file| file.is(repo, path)))
+    }
+
+    pub fn shows_file(self, file: &FileMatch) -> bool {
+        self.shows(&file.repo, &file.path)
+    }
+
+    pub fn loaded(self) -> Option<Arc<FilePreview>> {
+        self.state.with(|state| match state {
+            PreviewState::Ready(loaded) => Some(loaded.clone()),
+            _ => None,
+        })
+    }
+
+    pub fn current_line(self) -> usize {
+        match (self.loaded(), self.target.get()) {
+            (Some(file), _) => file.line_at_offset(self.cursor.get()),
             (None, Some(RevealTarget::Line(line))) => line,
             (None, _) => 1,
         }
     }
 
-    pub fn current_offset(&self) -> usize {
-        self.cursor
+    pub fn current_offset(self) -> usize {
+        self.cursor.get()
     }
 
-    pub fn reveals(&self) -> u64 {
-        self.reveals
+    pub fn reveals(self) -> u64 {
+        self.reveals.get()
     }
 
-    fn select(&mut self, line: usize) {
-        self.go_to(RevealTarget::Line(line));
+    /// The user moved the cursor.
+    pub fn cursor_moved(self, offset: usize) {
+        self.cursor.set(offset);
     }
 
-    pub fn select_match(&mut self, offset: usize) {
+    pub fn select_match(self, offset: usize) {
         self.go_to(RevealTarget::Offset(offset));
     }
 
-    fn go_to(&mut self, target: RevealTarget) {
-        self.target = Some(target);
+    fn go_to(self, target: RevealTarget) {
+        self.target.set(Some(target));
         self.reach_target();
     }
 
     /// Put the cursor where it was asked to go, once the file is there.
-    fn reach_target(&mut self) {
-        if let (Some(target), Some(file)) = (self.target, self.loaded()) {
-            self.cursor = target.offset(file);
-            self.target = None;
-            self.reveals += 1;
+    fn reach_target(self) {
+        if let (Some(target), Some(file)) = (self.target.get(), self.loaded()) {
+            self.cursor.set(target.offset(&file));
+            self.target.set(None);
+            self.reveals.update(|count| *count += 1);
         }
     }
 
     /// Show `loaded`, keeping the cursor on its line when the text changed
     /// under it.
-    fn show(&mut self, loaded: FilePreview) {
+    fn show(self, loaded: FilePreview) {
         let same_text = self
             .loaded()
             .is_some_and(|previous| Arc::ptr_eq(&previous.text, &loaded.text));
-        if !same_text && self.target.is_none() {
-            self.target = Some(RevealTarget::Line(self.current_line()));
+        if !same_text && self.target.get().is_none() {
+            self.target
+                .set(Some(RevealTarget::Line(self.current_line())));
         }
-        self.state = PreviewState::Ready(Arc::new(loaded));
+        self.state.set(PreviewState::Ready(Arc::new(loaded)));
         self.reach_target();
     }
+}
 
-    fn select_edge(&mut self, forward: bool) {
-        self.go_to(if forward {
-            RevealTarget::FirstMatch
-        } else {
-            RevealTarget::LastMatch
+impl SearchTab {
+    /// Read the previewed file again, if there is one, and mark the current
+    /// query without replacing an unchanged editor buffer, so its selection
+    /// and scroll survive search refreshes.
+    pub fn load_preview(self) {
+        let preview = self.preview;
+        let Some(PreviewFile { repo, path, .. }) = preview.file.get() else {
+            return;
+        };
+        let file = full_path(&repo.root, &path);
+        let previous = preview.loaded();
+        let matcher = self
+            .results
+            .with(|results| Some(results.as_ref()?.found.matcher.clone()));
+        preview.load.start(async move {
+            let loaded = background(move || {
+                let file = preview::load(&file, None)?;
+                let source = previous
+                    .as_deref()
+                    .filter(|previous| previous.text == file.text)
+                    .unwrap_or(&file);
+                Ok::<_, String>(source.with_matches(matcher.as_ref()))
+            })
+            .await;
+            act(|| match loaded {
+                Ok(loaded) => preview.show(loaded),
+                Err(error) => preview.state.set(PreviewState::Failed(error)),
+            });
         });
     }
 }
@@ -134,161 +205,73 @@ impl Preview {
 impl SearchApp {
     /// Preview a result the user picked. Another file than the one shown is
     /// a step, as following a link is; another line of it is not.
-    pub fn pick_hit(
-        &mut self,
-        repo: Arc<RepoInfo>,
-        path: String,
-        language: Option<&'static str>,
-        line: usize,
-        cx: &mut Context<Self>,
-    ) {
-        let tab = self.tab();
-        if !tab
-            .preview
-            .as_ref()
-            .is_some_and(|preview| preview.shows(&repo, &path))
-        {
+    pub fn pick_hit(self, file: PreviewFile, line: usize) {
+        if !self.tab().preview.shows(&file.repo, &file.path) {
             self.note_view();
         }
-        self.preview_hit(repo, path, language, line, cx);
+        self.preview_hit(file, line);
     }
 
-    /// Show `path` of `repo` in the current tab's preview, at `line`.
-    pub fn preview_hit(
-        &mut self,
-        repo: Arc<RepoInfo>,
-        path: String,
-        language: Option<&'static str>,
-        line: usize,
-        cx: &mut Context<Self>,
-    ) {
+    /// Show `file` in the current tab's preview, at `line`.
+    pub fn preview_hit(self, file: PreviewFile, line: usize) {
         // Looking at a result makes its search a step to come back to.
         self.settle_search();
-        let tab = self.tab_mut();
-        tab.preview_open = true;
-        if let Some(preview) = tab.preview.as_mut()
-            && preview.shows(&repo, &path)
-        {
-            preview.select(line);
-            cx.notify();
-            return;
+        let tab = self.tab();
+        tab.preview_open.set(true);
+        if !tab.preview.shows(&file.repo, &file.path) {
+            tab.preview.file.set(Some(file));
+            tab.preview.state.set(PreviewState::Loading);
+            tab.load_preview();
         }
-        tab.preview = Some(Preview {
-            repo,
-            path,
-            language,
-            state: PreviewState::Loading,
-            target: Some(RevealTarget::Line(line)),
-            cursor: 0,
-            reveals: 0,
-            task: None,
-        });
-        self.load_preview(self.active_tab, true, cx);
-    }
-
-    /// Read the file and mark the current query without replacing an unchanged
-    /// editor buffer, so its selection and scroll survive search refreshes.
-    pub fn load_preview(&mut self, index: usize, reveal: bool, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(index) else {
-            return;
-        };
-        let tab_id = tab.id;
-        let matcher = tab.results.as_ref().map(|results| results.matcher.clone());
-        let Some(preview) = tab.preview.as_mut() else {
-            return;
-        };
-        if reveal && preview.target.is_none() {
-            preview.select(preview.current_line());
-        }
-        let file = full_path(&preview.repo.root, &preview.path);
-        let previous = preview.loaded().cloned();
-        let (repo, path) = (preview.repo.clone(), preview.path.clone());
-        preview.task = Some(cx.spawn(async move |this, cx| {
-            let loaded = cx
-                .background_spawn(move || {
-                    let file = preview::load(&file, None)?;
-                    let source = previous
-                        .as_deref()
-                        .filter(|previous| previous.text == file.text)
-                        .unwrap_or(&file);
-                    Ok::<_, String>(source.with_matches(matcher.as_ref()))
-                })
-                .await;
-            this.update(cx, |this, cx| {
-                let Some(preview) = this
-                    .tabs
-                    .iter_mut()
-                    .find(|tab| tab.id == tab_id)
-                    .and_then(|tab| tab.preview.as_mut())
-                    .filter(|preview| preview.shows(&repo, &path))
-                else {
-                    return;
-                };
-                match loaded {
-                    Ok(loaded) => preview.show(loaded),
-                    Err(error) => preview.state = PreviewState::Failed(error),
-                }
-                cx.notify();
-            })
-            .ok();
-        }));
-        cx.notify();
+        tab.preview.go_to(RevealTarget::Line(line));
     }
 
     /// Where the previewed file is: its repository's folder and its path.
-    pub fn previewed(&self) -> Option<(PathBuf, String)> {
-        let preview = self.tab().preview.as_ref()?;
-        Some((preview.repo.root.clone(), preview.path.clone()))
+    pub fn previewed(self) -> Option<(PathBuf, String)> {
+        let file = self.tab().preview.file.get()?;
+        Some((file.repo.root.clone(), file.path))
     }
 
-    pub fn close_preview(&mut self, cx: &mut Context<Self>) {
-        let tab = self.tab_mut();
-        tab.preview = None;
-        tab.preview_open = false;
-        cx.notify();
+    pub fn close_preview(self) {
+        let tab = self.tab();
+        tab.preview.close();
+        tab.preview_open.set(false);
     }
 
     /// Hide the preview pane, keeping its file, or show it again.
-    pub fn toggle_preview(&mut self, cx: &mut Context<Self>) {
-        let tab = self.tab_mut();
-        tab.preview_open = !tab.preview_open;
-        cx.notify();
+    pub fn toggle_preview(self) {
+        self.tab().preview_open.update(|open| *open = !*open);
     }
 
     /// Go to the next (or previous) match: within the previewed file, then
     /// on to the neighbouring result file, wrapping around.
-    pub fn step_match(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let offset = self
-            .tab()
-            .preview
-            .as_ref()
-            .map(|preview| preview.current_offset());
-        let tab = self.tab_mut();
-        let Some(results) = tab.results.as_ref() else {
+    pub fn step_match(self, forward: bool) {
+        let tab = self.tab();
+        let Some(results) = tab.results.get() else {
             return;
         };
         let count = results.visible.len();
         if count == 0 {
             return;
         }
-        let current = tab.preview.as_ref().and_then(|preview| {
-            (0..count).find(|&i| results.file(i).is_some_and(|file| preview.shows_file(file)))
+        let current = (0..count).find(|&index| {
+            results
+                .file(index)
+                .is_some_and(|file| tab.preview.shows_file(file))
         });
-        if let (Some(preview), Some(_)) = (tab.preview.as_mut(), current) {
-            let Some(loaded) = preview.loaded().cloned() else {
+        if current.is_some() {
+            let Some(loaded) = tab.preview.loaded() else {
                 // Still loading; its matches are not known yet.
                 return;
             };
-            let target = offset.and_then(|offset| {
-                if forward {
-                    loaded.next_match(offset)
-                } else {
-                    loaded.previous_match(offset)
-                }
-            });
+            let offset = tab.preview.current_offset();
+            let target = if forward {
+                loaded.next_match(offset)
+            } else {
+                loaded.previous_match(offset)
+            };
             if let Some(offset) = target {
-                preview.select_match(offset);
-                cx.notify();
+                tab.preview.select_match(offset);
                 return;
             }
         }
@@ -301,34 +284,29 @@ impl SearchApp {
         let Some(file) = results.file(next) else {
             return;
         };
-        let (repo, path, language) = (file.repo.clone(), file.path.clone(), file.language);
         tab.scroll.reveal(next);
-        self.preview_hit(repo, path, language, 1, cx);
-        if let Some(preview) = self.tab_mut().preview.as_mut() {
-            preview.select_edge(forward);
-        }
+        self.preview_hit(file.into(), 1);
+        tab.preview.go_to(if forward {
+            RevealTarget::FirstMatch
+        } else {
+            RevealTarget::LastMatch
+        });
     }
 
     /// Open the previewed file in the external editor at the native cursor.
-    pub fn open_preview_in_editor(&mut self, cx: &mut Context<Self>) {
-        let Some(preview) = self.tab().preview.as_ref() else {
-            return;
-        };
-        let (root, path, line) = (
-            preview.repo.root.clone(),
-            preview.path.clone(),
-            preview.current_line(),
-        );
-        self.open_hit(&root, &path, line, cx);
+    pub fn open_preview_in_editor(self) {
+        if let Some((root, path)) = self.previewed() {
+            self.open_hit(&root, &path, self.tab().preview.current_line());
+        }
     }
+}
 
-    /// The user moved the cursor in the preview.
-    pub fn preview_cursor_moved(&mut self, offset: usize, cx: &mut Context<Self>) {
-        if let Some(preview) = self.tab_mut().preview.as_mut()
-            && preview.cursor != offset
-        {
-            preview.cursor = offset;
-            cx.notify();
+impl From<&FileMatch> for PreviewFile {
+    fn from(file: &FileMatch) -> Self {
+        Self {
+            repo: file.repo.clone(),
+            path: file.path.clone(),
+            language: file.language,
         }
     }
 }

@@ -1,6 +1,6 @@
 //! An owner's repositories on GitHub, to clone.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -30,6 +30,7 @@ const STATUS_WIDTH: f32 = 150.;
 pub fn RemoteRepositories(props: WindowProps) -> impl IntoElement {
     of_window(props.window, |win| table(win, Local::new(win)))
 }
+
 /// What every row is compared with to say where its repository stands.
 #[derive(Clone, Copy)]
 struct Local {
@@ -40,13 +41,13 @@ struct Local {
 impl Local {
     fn new(win: Win) -> Self {
         Self {
-            statuses: computed(move || win.look(|app, cx| app.remote_statuses(cx))),
+            statuses: computed(move || win.get(SearchApp::remote_statuses)),
             root: computed(move || win.get(SearchApp::destination_root)),
         }
     }
 
     /// Where `repo` stands on this machine, in a binding.
-    fn status(self, app: &SearchApp, repo: &RemoteRepo) -> RemoteStatus {
+    fn status(self, app: SearchApp, repo: &RemoteRepo) -> RemoteStatus {
         self.statuses.with(|statuses| {
             self.root
                 .with(|root| app.remote_status(repo, statuses, root.as_ref()))
@@ -76,15 +77,16 @@ fn table(win: Win, local: Local) -> impl IntoElement {
                 .min_h_0()
                 .child(
                     list(
-                        move || win.get(|app| app.manager.github.visible.len()),
+                        move || win.get(|app| app.manager.github.visible.with(Vec::len)),
                         move |at| {
                             region(
                                 move || {
                                     let index = at.index();
                                     win.get(|app| {
-                                        let github = &app.manager.github;
-                                        let repo = *github.visible.get(index)?;
-                                        github.listing.repos().get(repo).cloned()
+                                        let github = app.manager.github;
+                                        let repo =
+                                            github.visible.with(|kept| kept.get(index).copied())?;
+                                        github.listing.with(|all| all.repos.get(repo).cloned())
                                     })
                                 },
                                 move |repo| repo.map(|repo| remote(win, local, repo)),
@@ -103,14 +105,15 @@ fn table(win: Win, local: Local) -> impl IntoElement {
 /// The top of the table: a box that selects every repository shown that can
 /// be cloned, and the column names.
 fn header(win: Win, local: Local) -> impl IntoElement {
-    let selected = computed(move || win.get(|app| app.manager.github.selected.len()));
+    let selected = computed(move || win.get(|app| app.manager.github.selected.with(BTreeSet::len)));
     let state = computed(move || {
         win.get(|app| {
-            let github = &app.manager.github;
-            let repos = github.listing.repos();
-            let shown = || github.visible.iter().map(|index| &repos[*index]);
+            let github = app.manager.github;
+            let (listing, visible) = (github.listing.get(), github.visible.get());
+            let selected = github.selected.get();
+            let shown = || visible.iter().filter_map(|index| listing.repos.get(*index));
             let picked = shown()
-                .filter(|repo| github.selected.contains(&repo.full_name))
+                .filter(|repo| selected.contains(&repo.full_name))
                 .count();
             // Only with something selected: every row shown is then asked
             // whether it can be cloned, which the disk answers once.
@@ -145,7 +148,7 @@ fn header(win: Win, local: Local) -> impl IntoElement {
             Reactive::Static(false),
             move || {
                 let select = state.get_untracked() != Tick::On;
-                win.act(|app, cx| app.select_all_remote(select, cx))
+                win.act(|app| app.select_all_remote(select))
             },
         ))
         .child(region(
@@ -162,7 +165,7 @@ fn header(win: Win, local: Local) -> impl IntoElement {
                         )
                         .child(note("Choose where and how below, then Clone").flex_1())
                         .child(text_button(Some(Icon::Close), "Clear", move || {
-                            win.act(|app, cx| app.select_all_remote(false, cx))
+                            win.act(|app| app.select_all_remote(false))
                         }))
                 } else {
                     row()
@@ -184,10 +187,10 @@ fn cell(width: f32, words: impl IntoReactive<SharedString>) -> Text {
 
 /// The folder of a clone this workspace lacks, such as one made from the
 /// command line or another window, which can join it.
-fn joinable(app: &SearchApp, root: Option<&PathBuf>, full_name: &str) -> Option<PathBuf> {
+fn joinable(app: SearchApp, root: Option<&PathBuf>, full_name: &str) -> Option<PathBuf> {
     let folder = github::clone_destination(root?, full_name);
     let id = repo::identity(&folder).to_string_lossy().into_owned();
-    (!app.members.contains(&id)).then_some(folder)
+    (!app.members.with(|members| members.contains(&id))).then_some(folder)
 }
 
 /// A GitHub repository in the clone list.
@@ -200,7 +203,14 @@ fn remote(win: Win, local: Local, repo: RemoteRepo) -> impl IntoElement {
     };
     let selected = {
         let name = name.clone();
-        computed(move || win.get(|app| app.manager.github.selected.contains(&*name)))
+        computed(move || {
+            win.get(|app| {
+                app.manager
+                    .github
+                    .selected
+                    .with(|selected| selected.contains(&*name))
+            })
+        })
     };
     let joins = {
         let name = name.clone();
@@ -236,7 +246,7 @@ fn remote(win: Win, local: Local, repo: RemoteRepo) -> impl IntoElement {
         .style_when(move || selected.get(), |s| s.bg(theme::accent()))
         .on_press(move || {
             if untracked(selectable) {
-                win.act(|app, cx| app.toggle_remote(&pressed, cx))
+                win.act(|app| app.toggle_remote(&pressed))
             }
         })
         .child(tick_box(
@@ -250,7 +260,7 @@ fn remote(win: Win, local: Local, repo: RemoteRepo) -> impl IntoElement {
                 }
             },
             IntoReactive::into_reactive(move || !selectable()),
-            move || win.act(|app, cx| app.toggle_remote(&ticked, cx)),
+            move || win.act(|app| app.toggle_remote(&ticked)),
         ))
         .child(
             view()
@@ -309,7 +319,7 @@ fn standing(win: Win, status: RemoteStatus, joins: Option<PathBuf>) -> Option<An
         RemoteStatus::Available => return None,
         RemoteStatus::Cloned => match joins {
             Some(folder) => text_button(Some(Icon::Plus), "Add to Workspace", move || {
-                win.act(|app, cx| app.add_repositories(vec![folder.clone()], cx))
+                win.act(|app| app.add_repositories(vec![folder.clone()]))
             })
             .tooltip(tip("Cloned already; add it to this workspace"))
             .into_element(),

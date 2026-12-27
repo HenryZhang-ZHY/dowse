@@ -2,7 +2,7 @@
 //! and follow what the state asks of it, so the state holds no handle of a
 //! window and says nothing about how one looks.
 
-use crate::entity::*;
+use nsh_core::prelude::{Signal, signal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameId {
@@ -21,41 +21,30 @@ pub struct Frame {
 }
 
 /// The app's frames, in the order they opened.
-pub struct Frames(Vec<Frame>);
-
-struct Shared(Entity<Frames>);
+#[derive(Clone, Copy)]
+pub struct Frames(Signal<Vec<Frame>>);
 
 impl Frames {
-    pub fn init(cx: &mut App) {
-        let frames = cx.new(|_| Self(Vec::new()));
-        cx.set_global(Shared(frames));
+    pub fn new() -> Self {
+        Self(signal(Vec::new()))
     }
 
-    pub fn global(cx: &App) -> Entity<Self> {
-        cx.global(|shared: &Shared| shared.0.clone())
+    pub fn all(self) -> Vec<Frame> {
+        self.0.get()
     }
 
-    pub fn all(&self) -> &[Frame] {
-        &self.0
+    pub fn open(self, id: FrameId, slot: usize) {
+        self.0
+            .update(|frames| frames.push(Frame { id, slot, focus: 0 }));
     }
 
-    fn change(cx: &mut App, f: impl FnOnce(&mut Vec<Frame>)) {
-        Self::global(cx).update(cx, |frames, cx| {
-            f(&mut frames.0);
-            cx.notify();
-        });
+    pub fn close(self, id: FrameId) {
+        self.0
+            .update(|frames| frames.retain(|frame| frame.id != id));
     }
 
-    pub fn open(id: FrameId, slot: usize, cx: &mut App) {
-        Self::change(cx, |frames| frames.push(Frame { id, slot, focus: 0 }));
-    }
-
-    pub fn close(id: FrameId, cx: &mut App) {
-        Self::change(cx, |frames| frames.retain(|frame| frame.id != id));
-    }
-
-    pub fn focus(id: FrameId, cx: &mut App) {
-        Self::change(cx, |frames| {
+    pub fn focus(self, id: FrameId) {
+        self.0.update(|frames| {
             if let Some(frame) = frames.iter_mut().find(|frame| frame.id == id) {
                 frame.focus += 1;
             }
@@ -70,15 +59,15 @@ mod tests {
 
     #[test]
     fn a_frame_is_asked_for_the_front_until_it_closes() {
-        Bench::start().act(|_, cx| {
-            Frames::open(FrameId::Search(1), 0, cx);
-            Frames::open(FrameId::DevTools, 1, cx);
-            Frames::focus(FrameId::Search(1), cx);
-            Frames::close(FrameId::DevTools, cx);
-            Frames::focus(FrameId::DevTools, cx);
-            let frames = Frames::global(cx).read(cx).all().to_vec();
+        Bench::start().act(|_| {
+            let frames = Frames::new();
+            frames.open(FrameId::Search(1), 0);
+            frames.open(FrameId::DevTools, 1);
+            frames.focus(FrameId::Search(1));
+            frames.close(FrameId::DevTools);
+            frames.focus(FrameId::DevTools);
             assert_eq!(
-                frames,
+                frames.all(),
                 [Frame {
                     id: FrameId::Search(1),
                     slot: 0,

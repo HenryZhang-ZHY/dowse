@@ -2,12 +2,13 @@
 //! any column, and the exports and copies made from it.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use nsh_core::prelude::PropEnum;
 
-use crate::entity::*;
-
 use crate::state::app::SearchApp;
+use crate::state::tabs::Results;
+use crate::state::work::act;
 use dowse_core::app::format;
 use dowse_core::engine::table::{ColumnKind, ExportFormat, ResultTable, TableRow};
 
@@ -19,20 +20,30 @@ pub enum ResultsView {
     Table,
 }
 
-/// The table's rows in their current order.
-pub struct ResultsTable {
+/// The shown column sorted by, and whether from the last down.
+pub type Sort = (usize, bool);
+
+/// Results as rows, in the results' own order.
+pub struct Rows {
     table: ResultTable,
-    /// Indexes into `table.rows`, as sorted.
-    order: Vec<usize>,
     /// Indexes into `table.columns` shown, in order. Exports keep them all.
     shown: Vec<usize>,
-    /// The shown column sorted by, and whether from the last down.
-    sort: Option<(usize, bool)>,
 }
 
-impl ResultsTable {
-    fn new(table: ResultTable) -> Self {
-        let order = (0..table.rows.len()).collect();
+/// The same only as themselves.
+impl PartialEq for Rows {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Rows {
+    pub fn new(results: &Results) -> Self {
+        let table = ResultTable::new(
+            &results.outcome().files,
+            &results.visible,
+            &results.found.matcher,
+        );
         // With every row from one repository, its name and branch say nothing.
         let single_repository = table
             .columns
@@ -50,22 +61,40 @@ impl ResultsTable {
                 !(single_repository && matches!(kind, ColumnKind::Repository | ColumnKind::Branch))
             })
             .collect();
+        Self { table, shown }
+    }
+}
+
+/// The table's rows as sorted.
+#[derive(Clone, PartialEq)]
+pub struct ResultsTable {
+    rows: Rc<Rows>,
+    /// Indexes into `rows.table.rows`.
+    order: Rc<Vec<usize>>,
+    sort: Option<Sort>,
+}
+
+impl ResultsTable {
+    pub fn new(rows: Rc<Rows>, sort: Option<Sort>) -> Self {
+        let order = match sort {
+            Some((column, descending)) => rows.table.sorted(rows.shown[column], descending),
+            None => (0..rows.table.rows.len()).collect(),
+        };
         Self {
-            table,
-            order,
-            shown,
-            sort: None,
+            rows,
+            order: Rc::new(order),
+            sort,
         }
     }
 
     /// The row shown at `index`.
     pub fn row(&self, index: usize) -> Option<&TableRow> {
-        self.table.rows.get(*self.order.get(index)?)
+        self.rows.table.rows.get(*self.order.get(index)?)
     }
 
     /// The text of the cell shown at `row` and `column`.
     pub fn cell(&self, row: usize, column: usize) -> &str {
-        let Some(&column) = self.shown.get(column) else {
+        let Some(&column) = self.rows.shown.get(column) else {
             return "";
         };
         self.row(row)
@@ -74,38 +103,33 @@ impl ResultsTable {
     }
 
     pub fn kind(&self, column: usize) -> ColumnKind {
-        self.table.columns[self.shown[column]].kind
+        self.rows.table.columns[self.rows.shown[column]].kind
     }
 
     pub fn name(&self, column: usize) -> &str {
-        &self.table.columns[self.shown[column]].name
+        &self.rows.table.columns[self.rows.shown[column]].name
     }
 
     pub fn column_count(&self) -> usize {
-        self.shown.len()
+        self.rows.shown.len()
     }
 
     pub fn row_count(&self) -> usize {
         self.order.len()
     }
 
-    pub fn sort(&self) -> Option<(usize, bool)> {
+    pub fn sort(&self) -> Option<Sort> {
         self.sort
     }
+}
 
-    /// Sort by the column shown at `column`: first ascending, then
-    /// descending, then back in the results' own order.
-    pub fn cycle_sort(&mut self, column: usize, cx: &mut Context<Self>) {
-        self.sort = match self.sort {
-            Some((sorted, false)) if sorted == column => Some((column, true)),
-            Some((sorted, true)) if sorted == column => None,
-            _ => Some((column, false)),
-        };
-        self.order = match self.sort {
-            Some((column, descending)) => self.table.sorted(self.shown[column], descending),
-            None => (0..self.table.rows.len()).collect(),
-        };
-        cx.notify();
+/// The order after `sort` when the column shown at `column` is picked: first
+/// ascending, then descending, then back in the results' own order.
+fn next_sort(sort: Option<Sort>, column: usize) -> Option<Sort> {
+    match sort {
+        Some((sorted, false)) if sorted == column => Some((column, true)),
+        Some((sorted, true)) if sorted == column => None,
+        _ => Some((column, false)),
     }
 }
 
@@ -124,112 +148,84 @@ pub fn width(kind: ColumnKind) -> f32 {
 }
 
 impl SearchApp {
-    pub fn set_view(&mut self, view: ResultsView, cx: &mut Context<Self>) {
-        self.tab_mut().view = view;
-        if view == ResultsView::Table {
-            self.ensure_table(cx);
-        }
-        cx.notify();
+    pub fn set_view(self, view: ResultsView) {
+        self.tab().view.set(view);
     }
 
-    pub fn toggle_view(&mut self, cx: &mut Context<Self>) {
-        let view = match self.tab().view {
+    pub fn toggle_view(self) {
+        self.set_view(match self.tab().view.get() {
             ResultsView::Snippets => ResultsView::Table,
             ResultsView::Table => ResultsView::Snippets,
-        };
-        self.set_view(view, cx);
+        });
     }
 
-    /// The current tab's table, built from its results when first needed.
-    pub fn ensure_table(&mut self, cx: &mut Context<Self>) -> Option<Entity<ResultsTable>> {
-        let tab = &self.tabs[self.active_tab];
-        if let Some(view) = &tab.table {
-            return Some(view.clone());
-        }
-        let results = tab.results.as_ref()?;
-        let table = ResultTable::new(&results.outcome.files, &results.visible, &results.matcher);
-        let table = cx.new(|_| ResultsTable::new(table));
-        self.tab_mut().table = Some(table.clone());
-        Some(table)
-    }
-
-    /// Build the table when the current tab shows its results as one.
-    pub fn show_table_if_wanted(&mut self, cx: &mut Context<Self>) {
-        if self.tab().view == ResultsView::Table {
-            self.ensure_table(cx);
-        }
+    /// Sort the table by the column shown at `column`, or the other way, or
+    /// no more.
+    pub fn sort_table(self, column: usize) {
+        self.tab()
+            .sort
+            .update(|sort| *sort = next_sort(*sort, column));
     }
 
     /// Preview the line of a row of the table, or open it in the editor.
-    pub fn pick_row(&mut self, row: usize, open: bool, cx: &mut Context<Self>) {
-        let Some(table) = self.tab().table.clone() else {
+    pub fn pick_row(self, row: usize, open: bool) {
+        let tab = self.tab();
+        let (Some(table), Some(results)) = (tab.table.get(), tab.results.get()) else {
             return;
         };
-        let Some((file, line)) = table.read(cx).row(row).map(|row| (row.file, row.line)) else {
+        let Some(row) = table.row(row) else {
             return;
         };
-        let Some(file) = self
-            .tab()
-            .results
-            .as_ref()
-            .and_then(|results| results.outcome.files.get(file))
-            .cloned()
-        else {
+        let Some(file) = results.outcome().files.get(row.file) else {
             return;
         };
         if open {
-            self.open_hit(&file.repo.root, &file.path, line, cx);
+            self.open_hit(&file.repo.root, &file.path, row.line);
         } else {
-            self.pick_hit(
-                file.repo.clone(),
-                file.path.clone(),
-                file.language,
-                line,
-                cx,
-            );
+            self.pick_hit(file.into(), row.line);
         }
     }
 
     /// The current tab's results as `format`, in the table's order, with the
     /// number of rows; `None` without results.
-    fn export_text(
-        &mut self,
-        format: ExportFormat,
-        cx: &mut Context<Self>,
-    ) -> Option<(String, usize)> {
-        let state = self.ensure_table(cx)?;
-        let table = state.read(cx);
-        Some((table.table.export(&table.order, format), table.order.len()))
+    fn export_text(self, format: ExportFormat) -> Option<(String, usize)> {
+        let tab = self.tab();
+        let results = tab.results.get()?;
+        let table = tab
+            .table
+            .get()
+            .unwrap_or_else(|| ResultsTable::new(Rc::new(Rows::new(&results)), tab.sort.get()));
+        Some((
+            table.rows.table.export(&table.order, format),
+            table.row_count(),
+        ))
     }
 
-    pub fn copy_results(&mut self, format: ExportFormat, cx: &mut Context<Self>) {
-        let Some((text, rows)) = self.export_text(format, cx) else {
-            self.notify_info("Nothing to copy yet: search first.", cx);
+    pub fn copy_results(self, format: ExportFormat) {
+        let Some((text, rows)) = self.export_text(format) else {
+            self.notify_info("Nothing to copy yet: search first.");
             return;
         };
         crate::system::copy(text);
-        self.notify_info(
-            format!(
-                "Copied {} as {}",
-                format::plural(rows, "row", "rows"),
-                format.label()
-            ),
-            cx,
-        );
+        self.notify_info(format!(
+            "Copied {} as {}",
+            format::plural(rows, "row", "rows"),
+            format.label()
+        ));
     }
 
     /// Ask where to save the results, then write them there. The file's
     /// extension picks the format; without one, `format`'s is added.
-    pub fn export_results(&mut self, format: ExportFormat, cx: &mut Context<Self>) {
-        if self.tab().results.is_none() {
-            self.notify_info("Nothing to export yet: search first.", cx);
+    pub fn export_results(self, format: ExportFormat) {
+        if self.tab().results.with(Option::is_none) {
+            self.notify_info("Nothing to export yet: search first.");
             return;
         }
         let directory = dirs::download_dir()
             .or_else(dirs::home_dir)
             .unwrap_or_else(std::env::temp_dir);
         let suggested = format!("dowse-results.{}", format.extension());
-        cx.spawn(async move |this, cx| {
+        self.spawn(async move {
             let picked = crate::system::pick_new_file(&directory, &suggested).await;
             let Some(file) = picked else {
                 return;
@@ -245,8 +241,8 @@ impl SearchApp {
                     (PathBuf::from(named), format)
                 }
             };
-            this.update(cx, |this, cx| {
-                let Some((text, rows)) = this.export_text(format, cx) else {
+            act(|| {
+                let Some((text, rows)) = self.export_text(format) else {
                     return;
                 };
                 let name = file
@@ -254,15 +250,13 @@ impl SearchApp {
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 match std::fs::write(&file, text) {
-                    Ok(()) => this.notify_info(
-                        format!("Exported {} to {name}", format::plural(rows, "row", "rows")),
-                        cx,
-                    ),
-                    Err(error) => this.notify_error(format!("Could not write {name}: {error}"), cx),
+                    Ok(()) => self.notify_info(format!(
+                        "Exported {} to {name}",
+                        format::plural(rows, "row", "rows")
+                    )),
+                    Err(error) => self.notify_error(format!("Could not write {name}: {error}")),
                 }
-            })
-            .ok();
-        })
-        .detach();
+            });
+        });
     }
 }

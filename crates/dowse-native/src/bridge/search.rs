@@ -8,21 +8,19 @@ use nsh_core::prelude::*;
 
 use super::{ask, view};
 use crate::components::ui::Icon;
-use crate::entity::{App, act, look};
 use crate::state::app::{Dialog, Page, SearchApp};
 use crate::state::commands::Cmd;
-use crate::state::devtools;
 use crate::state::hub::{IndexActivity, RepoView};
 use crate::state::manager::Section;
 use crate::state::preview::{Preview, PreviewState};
 use crate::state::table::ResultsView;
 use crate::state::tabs::SearchTab;
-use crate::state::tasks::TaskHub;
 use crate::state::toasts::Toasts;
-use crate::state::updates::{Install, UpdateHub, progress_text};
-use crate::state::windows::Windows;
+use crate::state::updates::{Install, progress_text};
+use crate::state::work::act;
+use crate::state::{self, devtools, windows};
 use dowse_core::app::format;
-use dowse_core::engine::facets::FacetKind;
+use dowse_core::engine::facets::{FacetFilter, FacetKind};
 use dowse_core::engine::repo::{self, BRANCH_GROUP};
 use dowse_core::engine::table::ExportFormat;
 use dowse_core::engine::tasks::{TaskKind, TaskState};
@@ -179,7 +177,7 @@ pub struct ResultsLook {
 
 /// How far the previewed file is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PropEnum)]
-pub enum Loading {
+pub enum FileState {
     #[default]
     Loading,
     Failed,
@@ -194,7 +192,7 @@ pub struct PreviewLook {
     pub repository: String,
     pub branch: Option<String>,
     pub path: String,
-    pub state: Loading,
+    pub state: FileState,
     pub error: String,
     pub line: u32,
     /// Which match the cursor is on, unless the file has none.
@@ -262,7 +260,7 @@ impl Search {
 
     /// The previewed file, but for its text.
     pub fn preview(window: u32, _cx: &mut ModuleCx) -> Memo<PreviewLook> {
-        view(window, |app, _| preview(app))
+        view(window, preview)
     }
 
     /// The bar along the bottom.
@@ -273,57 +271,52 @@ impl Search {
     /// The messages shown, oldest first; window 0 is the developer tools.
     pub fn toasts(window: u32, _cx: &mut ModuleCx) -> Memo<Vec<ToastLook>> {
         super::kept(move || {
-            look(|cx| {
-                let Some(toasts) = toasts_of(window, cx) else {
-                    return Vec::new();
-                };
-                let toasts = toasts.read(cx);
-                let shown = toasts.shown().iter();
-                shown
-                    .map(|toast| ToastLook {
-                        id: toast.id as u32,
-                        error: toast.error,
-                        text: toast.text.clone(),
-                    })
-                    .collect()
-            })
+            let shown = toasts_of(window).map(|toasts| toasts.shown.get());
+            let shown = shown.unwrap_or_default().into_iter();
+            shown
+                .map(|toast| ToastLook {
+                    id: toast.id as u32,
+                    error: toast.error,
+                    text: toast.text,
+                })
+                .collect()
         })
     }
 
     /// Takes a message away.
     pub fn dismiss(window: u32, toast: u32, _cx: &mut ModuleCx) {
-        act(|cx| {
-            if let Some(toasts) = toasts_of(window, cx) {
-                toasts.update(cx, |toasts, cx| toasts.dismiss(toast.into(), cx));
+        act(|| {
+            if let Some(toasts) = toasts_of(window) {
+                toasts.dismiss(toast.into());
             }
         });
     }
 
     /// Runs a command.
     pub fn run(window: u32, command: Cmd, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| command.run(app, cx));
+        ask(window, |app| command.run(app));
     }
 
     /// Runs a command its keys asked for. A dialog keeps the keyboard to
     /// itself.
     pub fn press(window: u32, command: Cmd, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
-            if app.dialog.is_none() {
-                command.run(app, cx);
+        ask(window, |app| {
+            if app.dialog.get().is_none() {
+                command.run(app);
             }
         });
     }
 
     /// The window has the focus.
     pub fn activated(window: u32, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.activated(cx));
+        ask(window, |app| app.activated());
     }
 
     /// Closes the window, once what is unsaved in it is settled.
     pub fn close(window: u32, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
-            if app.should_close(cx) {
-                app.close_window(cx);
+        ask(window, |app| {
+            if app.should_close() {
+                app.close_window();
             }
         });
     }
@@ -331,58 +324,58 @@ impl Search {
     /// Takes the folders and workspace files dropped on the window.
     pub fn drop_files(window: u32, uris: Vec<String>, _cx: &mut ModuleCx) {
         let paths: Vec<PathBuf> = uris.iter().filter_map(|uri| file_url_path(uri)).collect();
-        ask(window, |app, cx| app.drop_paths(&paths, cx));
+        ask(window, |app| app.drop_paths(&paths));
     }
 
     /// Opens a workspace file here, or where it is open already.
     pub fn open_workspace(window: u32, file: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.open_workspace_file(file.into(), cx));
+        ask(window, |app| app.open_workspace_file(file.into()));
     }
 
     /// Shows the tab.
     pub fn activate_tab(window: u32, tab: u32, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
+        ask(window, |app| {
             if let Some(index) = tab_index(app, tab) {
-                app.activate_tab(index, cx);
+                app.activate_tab(index);
             }
         });
     }
 
     /// Closes the tab.
     pub fn close_tab(window: u32, tab: u32, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
+        ask(window, |app| {
             if let Some(index) = tab_index(app, tab) {
-                app.close_tab(index, cx);
+                app.close_tab(index);
             }
         });
     }
 
     /// Narrows the scope by a tag, or no longer.
     pub fn toggle_tag(window: u32, tag: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.toggle_scope_tag(&tag, cx));
+        ask(window, |app| app.toggle_scope_tag(&tag));
     }
 
     /// Narrows the results to a facet's value, or no longer.
     pub fn toggle_facet(window: u32, kind: u32, value: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
+        ask(window, |app| {
             if let Some(kind) = facet_kind(app, kind) {
-                app.toggle_facet(kind, value, cx);
+                app.toggle_facet(kind, value);
             }
         });
     }
 
     /// Widens the results to all of a facet's values.
     pub fn clear_facet(window: u32, kind: u32, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
+        ask(window, |app| {
             if let Some(kind) = facet_kind(app, kind) {
-                app.clear_facet(&kind, cx);
+                app.clear_facet(&kind);
             }
         });
     }
 
     /// Shows the results as snippets or as a table.
     pub fn set_view(window: u32, view: ResultsView, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.set_view(view, cx));
+        ask(window, |app| app.set_view(view));
     }
 
     /// The formats results can be saved in.
@@ -394,32 +387,33 @@ impl Search {
     /// Saves the matching lines in a format of [`Self::export_formats`].
     pub fn export_results(window: u32, format: String, _cx: &mut ModuleCx) {
         if let Some(format) = export_format(&format) {
-            ask(window, |app, cx| app.export_results(format, cx));
+            ask(window, |app| app.export_results(format));
         }
     }
 
     /// Copies the matching lines in a format of [`Self::export_formats`].
     pub fn copy_results(window: u32, format: String, _cx: &mut ModuleCx) {
         if let Some(format) = export_format(&format) {
-            ask(window, |app, cx| app.copy_results(format, cx));
+            ask(window, |app| app.copy_results(format));
         }
     }
 
     /// Shows a section of the repositories page.
     pub fn show_section(window: u32, section: Section, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.show_section(section, cx));
+        ask(window, |app| app.show_section(section));
     }
 }
 
-fn toasts_of(window: u32, cx: &App) -> Option<crate::entity::Entity<Toasts>> {
+fn toasts_of(window: u32) -> Option<Toasts> {
     match window {
-        0 => devtools::current(cx).map(|tools| tools.read(cx).toasts.clone()),
-        window => Windows::app(window as usize, cx).map(|app| app.read(cx).toasts.clone()),
+        0 => devtools().current().map(|tools| tools.toasts),
+        window => windows().app(window as usize).map(|app| app.toasts),
     }
 }
 
-fn tab_index(app: &SearchApp, id: u32) -> Option<usize> {
-    app.tabs.iter().position(|tab| tab.id == id as usize)
+fn tab_index(app: SearchApp, id: u32) -> Option<usize> {
+    app.tabs
+        .with(|tabs| tabs.iter().position(|tab| tab.id == id as usize))
 }
 
 fn export_format(label: &str) -> Option<ExportFormat> {
@@ -441,16 +435,18 @@ pub fn short_dir(file: &Path) -> String {
     format!("…{MAIN_SEPARATOR}{}", tail.display())
 }
 
-fn chrome(app: &SearchApp, cx: &App) -> Chrome {
+fn chrome(app: SearchApp) -> Chrome {
     let tab = app.tab();
-    let body = match app.page {
+    let body = match app.page.get() {
         Page::Repositories => Body::Repositories,
-        Page::Search if app.members.is_empty() => Body::Welcome,
+        Page::Search if app.members.with(Vec::is_empty) => Body::Welcome,
         Page::Search => Body::Search,
     };
-    let recent = Windows::recent(cx)
+    let workspace = app.workspace.get();
+    let recent = windows()
+        .recent()
         .into_iter()
-        .filter(|file| Some(file) != app.workspace.as_ref())
+        .filter(|file| Some(file) != workspace.as_ref())
         .map(|file| Recent {
             name: workspace::name(&file),
             folder: short_dir(&file),
@@ -459,42 +455,47 @@ fn chrome(app: &SearchApp, cx: &App) -> Chrome {
     Chrome {
         title: app.title(),
         body,
-        dialog: app.dialog,
+        dialog: app.dialog.get(),
         workspace: app.workspace_name(),
-        saved: app.workspace.is_some(),
+        saved: workspace.is_some(),
         recent: recent.collect(),
         panes: body == Body::Search,
-        sidebar: app.sidebar_open,
-        preview: tab.preview_open,
+        sidebar: app.sidebar_open.get(),
+        preview: tab.preview_open.get(),
         path_filter: app.path_filter_shown(),
-        case_sensitive: tab.case_sensitive,
-        whole_word: tab.whole_word,
-        regex: tab.regex,
-        table: tab.view == ResultsView::Table,
+        case_sensitive: tab.case_sensitive.get(),
+        whole_word: tab.whole_word.get(),
+        regex: tab.regex.get(),
+        table: tab.view.get() == ResultsView::Table,
         can_go_back: app.can_go_back(),
         can_go_forward: app.can_go_forward(),
         back: app.back_tooltip().to_string(),
         forward: app.forward_tooltip().to_string(),
-        automatic_updates: UpdateHub::automatic(cx),
+        automatic_updates: state::updates().automatic(),
         dark: dark(),
     }
 }
 
-fn tabs(app: &SearchApp, _: &App) -> Vec<TabLook> {
-    let found = |tab: &SearchTab| {
-        let outcome = &tab.results.as_ref().filter(|_| !tab.searching)?.outcome;
+fn tabs(app: SearchApp) -> Vec<TabLook> {
+    let found = |tab: SearchTab| {
+        if tab.searching.get() {
+            return None;
+        }
+        let results = tab.results.get()?;
+        let outcome = results.outcome();
         Some(format::count(if outcome.matched_lines > 0 {
             outcome.matched_lines
         } else {
             outcome.files.len()
         }))
     };
-    let tabs = app.tabs.iter().enumerate();
-    tabs.map(|(index, tab)| TabLook {
+    let active = app.tab();
+    let tabs = app.tabs.get().into_iter();
+    tabs.map(|tab| TabLook {
         id: tab.id as u32,
         label: tab.label(),
-        active: index == app.active_tab,
-        searching: tab.searching,
+        active: tab == active,
+        searching: tab.searching.get(),
         count: found(tab),
     })
     .collect()
@@ -516,25 +517,26 @@ fn tag_value(tag: &str) -> &str {
     }
 }
 
-fn scope(app: &SearchApp, cx: &App) -> ScopeLook {
-    let repos = app.repo_views(cx);
-    let in_scope = app.in_scope(&repos).count();
+fn scope(app: SearchApp) -> ScopeLook {
+    let repos = app.repo_views();
+    let in_scope = app.views_in_scope().len();
     let total = format::plural(repos.len(), "repository", "repositories");
+    let scope = app.scope.get();
     let tag = |tag: &str, count: usize| TagLook {
         tag: tag.to_string(),
         label: tag_label(tag),
         value: tag_value(tag).to_string(),
         repos: format::plural(count, "repo", "repos"),
-        selected: app.scope.contains(tag),
+        selected: scope.contains(tag),
     };
     let groups = repo::tag_catalog(repos.iter().map(|repo| &*repo.info)).into_iter();
     ScopeLook {
-        summary: if app.scope.is_empty() {
+        summary: if scope.is_empty() {
             format!("Searching all {total}")
         } else {
             format!("Searching {in_scope} of {total}")
         },
-        selected: app.scope.tags().map(|name| tag(name, 0)).collect(),
+        selected: scope.tags().map(|name| tag(name, 0)).collect(),
         groups: groups
             .map(|(group, tags)| TagGroup {
                 title: match group.as_str() {
@@ -552,23 +554,24 @@ fn scope(app: &SearchApp, cx: &App) -> ScopeLook {
 /// Facet values listed per section.
 const FACET_ROWS: usize = 30;
 
-fn facet_kind(app: &SearchApp, index: u32) -> Option<FacetKind> {
-    let results = app.tab().results.as_ref()?;
+fn facet_kind(app: SearchApp, index: u32) -> Option<FacetKind> {
+    let results = app.tab().results.get()?;
     let (kind, _) = results.facets.sections.get(index as usize)?;
     Some(kind.clone())
 }
 
-fn facets(app: &SearchApp, _: &App) -> FacetsLook {
+fn facets(app: SearchApp) -> FacetsLook {
     let tab = app.tab();
-    let Some(results) = &tab.results else {
+    let Some(results) = tab.results.get() else {
         return FacetsLook::default();
     };
+    let filter = tab.facet_filter.get();
     let sections = results.facets.sections.iter().enumerate();
     let sections =
         sections
             .filter(|(_, (_, values))| !values.is_empty())
             .map(|(index, (kind, values))| {
-                let chosen = tab.facet_filter.get(kind);
+                let chosen = filter.get(kind);
                 let hidden = values.len().saturating_sub(FACET_ROWS);
                 FacetSection {
                     kind: index as u32,
@@ -597,54 +600,54 @@ fn facets(app: &SearchApp, _: &App) -> FacetsLook {
     }
 }
 
-fn results(app: &SearchApp, cx: &App) -> ResultsLook {
+fn results(app: SearchApp) -> ResultsLook {
     let tab = app.tab();
-    let (shown, detail) = shown(app, cx);
+    let (shown, detail) = shown(app);
     ResultsLook {
         shown,
         detail,
-        searching: tab.searching,
+        searching: tab.searching.get(),
         summary: summary(tab),
-        found: tab.results.is_some(),
-        view: tab.view,
+        found: tab.results.with(Option::is_some),
+        view: tab.view.get(),
     }
 }
 
-fn shown(app: &SearchApp, cx: &App) -> (Shown, String) {
+fn shown(app: SearchApp) -> (Shown, String) {
     let tab = app.tab();
-    if let Some(error) = &tab.query_error {
-        return (Shown::QueryError, error.clone());
+    if let Some(error) = tab.query_error.get() {
+        return (Shown::QueryError, error);
     }
-    let repos = app.repo_views(cx);
-    if app.in_scope(&repos).next().is_none() {
-        let total = format::plural(repos.len(), "repository", "repositories");
+    if app.views_in_scope().is_empty() {
+        let total = app.members.with(Vec::len);
+        let total = format::plural(total, "repository", "repositories");
         return (Shown::NothingInScope, total);
     }
-    let shown = match &tab.results {
-        None if tab.searching => Shown::Searching,
+    let shown = match tab.results.get() {
+        None if tab.searching.get() => Shown::Searching,
         None => Shown::Tips,
         Some(results) if results.visible.is_empty() => {
-            if tab.facet_filter.is_empty() {
+            if tab.facet_filter.with(FacetFilter::is_empty) {
                 Shown::NoMatches
             } else {
                 Shown::NoneLeft
             }
         }
-        Some(_) if tab.view == ResultsView::Table && tab.table.is_some() => Shown::Table,
+        Some(_) if tab.view.get() == ResultsView::Table => Shown::Table,
         Some(_) => Shown::Snippets,
     };
     (shown, String::new())
 }
 
-fn summary(tab: &SearchTab) -> String {
-    let Some(results) = &tab.results else {
-        return if tab.searching {
+fn summary(tab: SearchTab) -> String {
+    let Some(results) = tab.results.get() else {
+        return if tab.searching.get() {
             "Searching…".into()
         } else {
             String::new()
         };
     };
-    let outcome = &results.outcome;
+    let outcome = results.outcome();
     let files = format::plural(outcome.files.len(), "file", "files");
     let mut parts = vec![if outcome.matched_lines == 0 && !outcome.files.is_empty() {
         files
@@ -681,7 +684,7 @@ fn summary(tab: &SearchTab) -> String {
             format::plural(outcome.unindexed_repos, "repository", "repositories")
         ));
     }
-    if tab.searching {
+    if tab.searching.get() {
         parts.push("some repositories are still loading".into());
     }
     if outcome.truncated {
@@ -690,20 +693,21 @@ fn summary(tab: &SearchTab) -> String {
     parts.join(" · ")
 }
 
-fn preview(app: &SearchApp) -> PreviewLook {
-    let Some(preview) = &app.tab().preview else {
+fn preview(app: SearchApp) -> PreviewLook {
+    let preview = app.tab().preview;
+    let Some(file) = preview.file.get() else {
         return PreviewLook::default();
     };
-    let (state, error) = match &preview.state {
-        PreviewState::Loading => (Loading::Loading, String::new()),
-        PreviewState::Failed(error) => (Loading::Failed, error.clone()),
-        PreviewState::Ready(_) => (Loading::Ready, String::new()),
+    let (state, error) = match preview.state.get() {
+        PreviewState::Loading => (FileState::Loading, String::new()),
+        PreviewState::Failed(error) => (FileState::Failed, error),
+        PreviewState::Ready(_) => (FileState::Ready, String::new()),
     };
     PreviewLook {
         shown: true,
-        repository: preview.repo.name.clone(),
-        branch: preview.repo.branch.clone(),
-        path: preview.path.clone(),
+        repository: file.repo.name.clone(),
+        branch: file.repo.branch.clone(),
+        path: file.path,
         state,
         error,
         line: preview.current_line() as u32,
@@ -712,7 +716,7 @@ fn preview(app: &SearchApp) -> PreviewLook {
 }
 
 /// Which match the cursor is on.
-fn position(preview: &Preview) -> Option<String> {
+fn position(preview: Preview) -> Option<String> {
     let loaded = preview.loaded()?;
     let total = loaded.matches.len();
     if total == 0 {
@@ -724,9 +728,9 @@ fn position(preview: &Preview) -> Option<String> {
     })
 }
 
-fn status(app: &SearchApp, cx: &App) -> StatusLook {
-    let repos = app.repo_views(cx);
-    let in_scope: Vec<&RepoView> = app.in_scope(&repos).collect();
+fn status(app: SearchApp) -> StatusLook {
+    let repos = app.repo_views();
+    let in_scope = app.views_in_scope();
     let failed = repos
         .iter()
         .filter(|repo| {
@@ -746,8 +750,8 @@ fn status(app: &SearchApp, cx: &App) -> StatusLook {
                 in_scope.len()
             ),
         },
-        update: update(cx),
-        tasks: tasks(cx),
+        update: update(),
+        tasks: tasks(),
         indexing: indexing(&repos),
         problems: (failed > 0).then(|| {
             format!(
@@ -790,8 +794,8 @@ fn indexing(repos: &[RepoView]) -> Option<String> {
 }
 
 /// The clones and pulls running, in a few words.
-fn tasks(cx: &App) -> Option<String> {
-    let infos = TaskHub::global(cx).read(cx).infos();
+fn tasks() -> Option<String> {
+    let infos = state::tasks().infos();
     let running: Vec<_> = infos
         .iter()
         .filter(|info| info.state == TaskState::Running)
@@ -820,13 +824,14 @@ fn tasks(cx: &App) -> Option<String> {
     })
 }
 
-fn update(cx: &App) -> Option<UpdateNote> {
-    let hub = UpdateHub::global(cx);
-    let hub = hub.read(cx);
-    let (icon, text, tip) = match hub.install_state() {
+fn update() -> Option<UpdateNote> {
+    let hub = state::updates();
+    let install = hub.install_state();
+    let problem = matches!(install, Install::Failed(_));
+    let (icon, text, tip) = match install {
         Install::Running(progress) => (
             None,
-            format!("Updating dowse… {}", progress_text(progress)),
+            format!("Updating dowse… {}", progress_text(&progress)),
             "Show the update",
         ),
         Install::Done(version) => (
@@ -848,7 +853,7 @@ fn update(cx: &App) -> Option<UpdateNote> {
     Some(UpdateNote {
         icon,
         text,
-        problem: matches!(hub.install_state(), Install::Failed(_)),
+        problem,
         tip: tip.into(),
     })
 }

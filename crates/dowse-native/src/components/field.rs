@@ -5,7 +5,7 @@ use nsh_core::prelude::*;
 
 use super::Win;
 use super::ui::*;
-use crate::entity::{act, look};
+use crate::state::app::SearchApp;
 use crate::state::devtools;
 use crate::state::field::TextField;
 
@@ -72,27 +72,27 @@ pub struct FieldProps {
 #[derive(Clone)]
 struct Source {
     of: FieldName,
-    window: u32,
+    win: Win,
     item: Option<SharedString>,
 }
 
 impl Source {
     fn text(&self) -> Option<TextField> {
         if self.of == FieldName::Log {
-            return look(|cx| Some(devtools::current(cx)?.get(|tools| tools.filter.clone())));
+            return devtools().current().map(|tools| tools.filter);
         }
-        Win::open(self.window)?.get(|app| {
-            let manager = &app.manager;
+        self.win.get(|app| {
+            let manager = app.manager;
             Some(match self.of {
-                FieldName::Search => app.tab().search_input.clone(),
-                FieldName::Path => app.tab().path_input.clone(),
-                FieldName::Repositories => manager.filter.clone(),
-                FieldName::BulkTags => manager.bulk_tags.clone(),
-                FieldName::Tags => app.tag_inputs.get(self.item.as_deref()?)?.clone(),
-                FieldName::Owner => manager.github.owner.clone(),
-                FieldName::Remotes => manager.github.filter.clone(),
-                FieldName::Destination => manager.github.destination.clone(),
-                FieldName::CloneTags => manager.github.tags.clone(),
+                FieldName::Search => app.tab().search_input,
+                FieldName::Path => app.tab().path_input,
+                FieldName::Repositories => manager.filter,
+                FieldName::BulkTags => manager.bulk_tags,
+                FieldName::Tags => return app.tag_input(self.item.as_deref()?),
+                FieldName::Owner => manager.github.owner,
+                FieldName::Remotes => manager.github.filter,
+                FieldName::Destination => manager.github.destination,
+                FieldName::CloneTags => manager.github.tags,
                 FieldName::Log => return None,
             })
         })
@@ -100,32 +100,16 @@ impl Source {
 
     /// After the text changed, by typing or clearing.
     fn changed(&self) {
-        if self.of == FieldName::Log {
-            act(|cx| {
-                if let Some(tools) = devtools::current(cx) {
-                    tools.update(cx, |tools, cx| tools.refilter(cx));
-                }
-            });
-            return;
-        }
-        let Some(win) = Win::open(self.window) else {
-            return;
-        };
-        match self.of {
-            FieldName::Search | FieldName::Path => win.act(|app, cx| app.query_typed(cx)),
-            FieldName::Remotes => win.act(|app, cx| app.refilter_github(cx)),
-            _ => {}
+        if matches!(self.of, FieldName::Search | FieldName::Path) {
+            self.win.act(SearchApp::query_typed);
         }
     }
 
     fn submitted(&self) {
-        let Some(win) = Win::open(self.window) else {
-            return;
-        };
         match self.of {
-            FieldName::Search | FieldName::Path => win.act(|app, cx| app.query_submitted(cx)),
-            FieldName::BulkTags => win.act(|app, cx| app.apply_bulk_tags(cx)),
-            FieldName::Owner => win.act(|app, cx| app.load_github(cx)),
+            FieldName::Search | FieldName::Path => self.win.act(SearchApp::query_submitted),
+            FieldName::BulkTags => self.win.act(SearchApp::apply_bulk_tags),
+            FieldName::Owner => self.win.act(SearchApp::load_github),
             FieldName::Tags => self.save_tags(),
             _ => {}
         }
@@ -138,8 +122,8 @@ impl Source {
     }
 
     fn save_tags(&self) {
-        if let (Some(win), Some(id)) = (Win::open(self.window), &self.item) {
-            win.act(|app, cx| app.save_typed_tags(id, cx));
+        if let Some(id) = &self.item {
+            self.win.act(|app| app.save_typed_tags(id));
         }
     }
 }
@@ -153,13 +137,13 @@ pub fn Field(props: FieldProps) -> impl IntoElement {
     let size = props.size.get_untracked();
     let source = Source {
         of: props.of.get_untracked(),
-        window: props.window.get_untracked(),
+        win: Win(props.window.get_untracked() as usize),
         item: props.item.get_untracked(),
     };
     let shown = source.clone();
     let text = region(
         move || shown.text(),
-        move |field| field.map(|field| editor(&props, size, source.clone(), &field)),
+        move |field| field.map(|field| editor(&props, size, source.clone(), field)),
     );
     view()
         .flex_row()
@@ -183,18 +167,15 @@ pub fn Field(props: FieldProps) -> impl IntoElement {
 }
 
 /// The text itself, and the button that empties it.
-fn editor(props: &FieldProps, size: FieldSize, source: Source, field: &TextField) -> View {
+fn editor(props: &FieldProps, size: FieldSize, source: Source, field: TextField) -> View {
     let box_ref = element_ref();
-    {
-        let field = field.clone();
-        effect(move || {
-            if field.take_focus_request() {
-                // Once the box is on screen, which it is not yet when this
-                // first runs.
-                nsh_core::element::after_render(move || box_ref.focus());
-            }
-        });
-    }
+    effect(move || {
+        if field.take_focus_request() {
+            // Once the box is on screen, which it is not yet when this
+            // first runs.
+            nsh_core::element::after_render(move || box_ref.focus());
+        }
+    });
     let value = field.signal();
     let source = stored(source);
     let set = move |new: &str| {
@@ -204,7 +185,6 @@ fn editor(props: &FieldProps, size: FieldSize, source: Source, field: &TextField
         value.set(new.to_string());
         source.with(|source| source.changed());
     };
-    let (entered, left) = (field.clone(), field.clone());
     let placeholder = props.placeholder;
     let editor = input()
         .element_ref(&box_ref)
@@ -214,9 +194,9 @@ fn editor(props: &FieldProps, size: FieldSize, source: Source, field: &TextField
         .value(move || value.get())
         .on_change(move |text: &str| set(text))
         .on_submit(move |_: &str| source.with(|source| source.submitted()))
-        .on_focus(move || entered.set_focused(true))
+        .on_focus(move || field.set_focused(true))
         .on_blur(move || {
-            left.set_focused(false);
+            field.set_focused(false);
             source.with(|source| source.left());
         })
         .placeholder(move || placeholder.get().to_string())

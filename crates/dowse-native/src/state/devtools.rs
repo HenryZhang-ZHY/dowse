@@ -5,14 +5,14 @@
 
 use std::time::Duration;
 
-use nsh_core::prelude::PropEnum;
+use nsh_core::prelude::*;
 
-use crate::entity::*;
 use crate::state::field::TextField;
-use crate::state::frames::{FrameId, Frames};
-use crate::state::hub::{RepoHub, RepoView};
+use crate::state::frames::FrameId;
+use crate::state::hub::RepoView;
 use crate::state::toasts::Toasts;
-use crate::state::windows::Windows;
+use crate::state::work::{act, dispose_after_views};
+use crate::state::{frames, hub, windows};
 use crate::system;
 use dowse_core::cli::output;
 use dowse_core::diagnostics::log::{self as app_log, BUFFER_CAPACITY, LogEntry, LogLevel};
@@ -32,155 +32,158 @@ pub enum Page {
     Searches,
 }
 
+/// What the developer tools window shows.
+#[derive(Clone, Copy)]
 pub struct DevTools {
-    pub page: Page,
+    owner: Owner,
+    pub page: Signal<Page>,
     /// The least severe level shown.
-    pub level: LogLevel,
+    pub level: Signal<LogLevel>,
     pub filter: TextField,
-    /// Every record kept, oldest first, and those shown, by index.
-    entries: Vec<LogEntry>,
-    shown: Vec<usize>,
+    /// Every record kept, oldest first.
+    entries: Signal<Vec<LogEntry>>,
+    /// Those shown, by index.
+    shown: Memo<Vec<usize>>,
     /// Keep the newest record in view.
-    pub follow: bool,
+    pub follow: Signal<bool>,
+    pub metrics: Signal<Metrics>,
+    pub toasts: Toasts,
+}
+
+/// How the app does, as of the last look.
+#[derive(Clone, Default)]
+pub struct Metrics {
     pub snapshot: MetricsSnapshot,
     pub repos: Vec<RepoView>,
-    pub toasts: Entity<Toasts>,
-    _refresh: Task<()>,
 }
 
-/// What the open developer tools window shows, if there is one.
-struct DevToolsWindow(Option<Entity<DevTools>>);
+/// The developer tools window, if it is open.
+#[derive(Clone, Copy)]
+pub struct DevToolsWindow(Signal<Option<DevTools>>);
 
-pub fn init(cx: &mut App) {
-    cx.set_global(DevToolsWindow(None));
-}
-
-/// Focus the developer tools window, opening it first when need be.
-pub fn open(cx: &mut App) {
-    if is_open(cx) {
-        Frames::focus(FrameId::DevTools, cx);
-        return;
+impl DevToolsWindow {
+    pub fn new() -> Self {
+        Self(signal_with(None, SignalEquals::Never))
     }
-    let tools = cx.new(DevTools::new);
-    cx.set_global(DevToolsWindow(Some(tools)));
-    Frames::open(FrameId::DevTools, 0, cx);
-    log::info!("opened the developer tools");
-}
 
-/// What the open developer tools window shows.
-pub fn current(cx: &App) -> Option<Entity<DevTools>> {
-    cx.global(|open: &DevToolsWindow| open.0.clone())
-}
-
-/// Close the developer tools window, if open.
-pub fn close(cx: &mut App) {
-    if cx
-        .global_mut(|open: &mut DevToolsWindow| open.0.take())
-        .is_some()
-    {
-        Frames::close(FrameId::DevTools, cx);
+    /// What the open developer tools window shows.
+    pub fn current(self) -> Option<DevTools> {
+        self.0.get()
     }
-}
 
-/// The user closed the developer tools window.
-pub fn closed(cx: &mut App) {
-    close(cx);
-    Windows::quit_if_unused(cx);
-}
+    pub fn is_open(self) -> bool {
+        self.current().is_some()
+    }
 
-pub fn is_open(cx: &App) -> bool {
-    cx.global(|open: &DevToolsWindow| open.0.is_some())
+    /// Focus the developer tools window, opening it first when need be.
+    pub fn open(self) {
+        if self.is_open() {
+            frames().focus(FrameId::DevTools);
+            return;
+        }
+        self.0.set(Some(DevTools::new()));
+        frames().open(FrameId::DevTools, 0);
+        log::info!("opened the developer tools");
+    }
+
+    /// Close the developer tools window, if open.
+    pub fn close(self) {
+        if let Some(tools) = self.current() {
+            self.0.set(None);
+            frames().close(FrameId::DevTools);
+            dispose_after_views(tools.owner);
+        }
+    }
+
+    /// The user closed the developer tools window.
+    pub fn closed(self) {
+        self.close();
+        windows().quit_if_unused();
+    }
 }
 
 impl DevTools {
-    fn new(cx: &mut Context<Self>) -> Self {
-        let refresh = cx.spawn(async move |this, cx| {
-            while this.update(cx, |this, cx| this.refresh(cx)).is_ok() {
-                cx.timer(REFRESH_INTERVAL).await;
+    fn new() -> Self {
+        let (_, tools) = Owner::detached().run(|| nsh_core::element::create_root(Self::make));
+        tools
+    }
+
+    fn make() -> Self {
+        let level = signal(LogLevel::Info);
+        let filter = TextField::new("");
+        let entries: Signal<Vec<LogEntry>> = signal_with(Vec::new(), SignalEquals::Never);
+        let tools = Self {
+            owner: Owner::current(),
+            page: signal(Page::Logs),
+            level,
+            filter,
+            entries,
+            shown: computed(move || {
+                let needle = filter.value().to_lowercase();
+                let holds = |text: &str| text.to_lowercase().contains(&needle);
+                let level = level.get();
+                entries.with(|entries| {
+                    entries
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, entry)| entry.level <= level)
+                        .filter(|(_, entry)| {
+                            needle.is_empty() || holds(&entry.message) || holds(&entry.target)
+                        })
+                        .map(|(index, _)| index)
+                        .collect()
+                })
+            }),
+            follow: signal(true),
+            metrics: signal_with(Metrics::default(), SignalEquals::Never),
+            toasts: Toasts::new(),
+        };
+        spawn(async move {
+            loop {
+                act(|| tools.refresh());
+                timer(REFRESH_INTERVAL).await;
             }
         });
-        Self {
-            page: Page::Logs,
-            level: LogLevel::Info,
-            filter: TextField::new(""),
-            entries: Vec::new(),
-            shown: Vec::new(),
-            follow: true,
-            snapshot: MetricsSnapshot::default(),
-            repos: Vec::new(),
-            toasts: cx.new(|_| Toasts::default()),
-            _refresh: refresh,
-        }
+        tools
     }
 
     /// Pick up records logged since the last look, and the latest metrics.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
-        let after = self.entries.last().map_or(0, |entry| entry.seq);
-        let new = app_log::buffer().since(after, LogLevel::Trace, usize::MAX);
-        let logs_changed = !new.is_empty();
-        if logs_changed {
-            self.entries.extend(new);
-            let excess = self.entries.len().saturating_sub(BUFFER_CAPACITY);
-            self.entries.drain(..excess);
-            self.refilter(cx);
-        }
-        self.snapshot = metrics().snapshot();
-        self.repos = RepoHub::global(cx).read(cx).open_views();
-        if logs_changed || self.page != Page::Logs {
-            cx.notify();
-        }
-    }
-
-    /// Choose the records to show again, as when the filter changed.
-    pub fn refilter(&mut self, cx: &mut Context<Self>) {
-        let needle = self.filter.value().to_lowercase();
-        self.shown = self
+    fn refresh(self) {
+        let after = self
             .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.level <= self.level)
-            .filter(|(_, entry)| {
-                needle.is_empty()
-                    || entry.message.to_lowercase().contains(&needle)
-                    || entry.target.to_lowercase().contains(&needle)
-            })
-            .map(|(index, _)| index)
-            .collect();
-        cx.notify();
+            .with(|entries| entries.last().map_or(0, |entry| entry.seq));
+        let new = app_log::buffer().since(after, LogLevel::Trace, usize::MAX);
+        if !new.is_empty() {
+            self.entries.update(|entries| {
+                entries.extend(new);
+                let excess = entries.len().saturating_sub(BUFFER_CAPACITY);
+                entries.drain(..excess);
+            });
+        }
+        self.metrics.set(Metrics {
+            snapshot: metrics().snapshot(),
+            repos: hub().open_views(),
+        });
     }
 
-    pub fn entry_count(&self) -> usize {
-        self.entries.len()
+    pub fn entry_count(self) -> usize {
+        self.entries.with(Vec::len)
     }
 
-    pub fn shown_count(&self) -> usize {
-        self.shown.len()
+    pub fn shown_count(self) -> usize {
+        self.shown.with(Vec::len)
     }
 
     /// The record shown at `row`.
-    pub fn shown_entry(&self, row: usize) -> Option<&LogEntry> {
-        self.entries.get(*self.shown.get(row)?)
-    }
-
-    pub fn show_page(&mut self, page: Page, cx: &mut Context<Self>) {
-        self.page = page;
-        cx.notify();
-    }
-
-    pub fn set_level(&mut self, level: LogLevel, cx: &mut Context<Self>) {
-        self.level = level;
-        self.refilter(cx);
-    }
-
-    pub fn set_follow(&mut self, follow: bool, cx: &mut Context<Self>) {
-        self.follow = follow;
-        cx.notify();
+    pub fn shown_entry(self, row: usize) -> Option<LogEntry> {
+        let index = self.shown.with(|shown| shown.get(row).copied())?;
+        self.entries.with(|entries| entries.get(index).cloned())
     }
 
     /// Status, metrics and the latest log records as text, for a bug report
     /// or an agent to read.
-    fn diagnostics(&self, cx: &App) -> String {
-        let config = Windows::config(cx);
+    fn diagnostics(self) -> String {
+        let config = windows().config();
         let mut text = format!(
             "dowse {} on {} ({})\nsettings: {}\nlog: {}\nwindows: {}\n\n",
             dowse_core::app::VERSION,
@@ -188,30 +191,29 @@ impl DevTools {
             std::env::consts::ARCH,
             config.root().display(),
             app_log::log_file(&config.logs_dir()).display(),
-            Windows::count(cx),
+            windows().count(),
         );
-        text.push_str(&output::metrics_text(&self.snapshot));
+        let Metrics { snapshot, repos } = self.metrics.get();
+        text.push_str(&output::metrics_text(&snapshot));
         text.push_str("\nrepositories:\n");
-        for repo in &self.repos {
+        for repo in &repos {
             text.push_str(&format!("  {}: {}\n", repo.info.name, repo.index_summary()));
         }
         text.push_str("\nlatest log records:\n");
-        let skip = self.entries.len().saturating_sub(COPIED_RECORDS);
-        for entry in &self.entries[skip..] {
-            text.push_str(&output::log_line(entry, output::Style::default()));
-        }
+        self.entries.with(|entries| {
+            for entry in &entries[entries.len().saturating_sub(COPIED_RECORDS)..] {
+                text.push_str(&output::log_line(entry, output::Style::default()));
+            }
+        });
         text
     }
 
-    pub fn copy_diagnostics(&mut self, cx: &mut Context<Self>) {
-        system::copy(self.diagnostics(cx));
-        self.toasts.update(cx, |toasts, cx| {
-            toasts.push("Copied the diagnostics".into(), false, cx)
-        });
+    pub fn copy_diagnostics(self) {
+        system::copy(self.diagnostics());
+        self.toasts.push("Copied the diagnostics".into(), false);
     }
 
-    pub fn show_log_file(&self, cx: &App) {
-        let config = Windows::config(cx);
-        system::reveal(app_log::log_file(&config.logs_dir()));
+    pub fn show_log_file(self) {
+        system::reveal(app_log::log_file(&windows().config().logs_dir()));
     }
 }

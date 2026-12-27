@@ -8,7 +8,7 @@ use nsh_base::{
 use nsh_core::prelude::*;
 
 use super::ui::*;
-use super::{Win, WindowProps, of_window};
+use super::{WindowProps, of_window};
 use crate::state::preview::Preview;
 use dowse_core::engine::preview::FilePreview;
 use dowse_core::engine::search::TAB_WIDTH;
@@ -17,14 +17,14 @@ use dowse_core::engine::search::TAB_WIDTH;
 /// matches in it, which is no reason to make the editor again.
 #[derive(Clone)]
 struct Shown {
-    tab: usize,
+    preview: Preview,
     path: String,
     file: Arc<FilePreview>,
 }
 
 impl PartialEq for Shown {
     fn eq(&self, other: &Self) -> bool {
-        self.tab == other.tab
+        self.preview == other.preview
             && self.path == other.path
             && Arc::ptr_eq(&self.file.text, &other.file.text)
     }
@@ -38,46 +38,37 @@ pub fn PreviewText(props: WindowProps) -> impl IntoElement {
         view().flex_1().min_h_0().child(region(
             move || {
                 win.get(|app| {
-                    let tab = app.tab();
-                    let preview = tab.preview.as_ref()?;
+                    let preview = app.tab().preview;
                     Some(Shown {
-                        tab: tab.id,
-                        path: preview.path.clone(),
-                        file: preview.loaded()?.clone(),
+                        preview,
+                        path: preview.file.get()?.path,
+                        file: preview.loaded()?,
                     })
                 })
             },
-            move |shown| shown.map(|shown| text_of(win, shown)),
+            |shown| shown.map(text_of),
         ))
     })
 }
 
-/// Something of the preview shown, in a binding.
-fn of<R>(win: Win, f: impl FnOnce(&Preview) -> R) -> Option<R> {
-    win.get(|app| app.tab().preview.as_ref().map(f))
-}
-
-fn loaded(win: Win) -> Option<Arc<FilePreview>> {
-    of(win, |preview| preview.loaded().cloned()).flatten()
-}
-
-fn text_of(win: Win, Shown { path, file, .. }: Shown) -> impl IntoElement {
+fn text_of(
+    Shown {
+        preview,
+        path,
+        file,
+    }: Shown,
+) -> impl IntoElement {
     let handle = component_ref::<Editor>();
     let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-    // The rest of the state changes with every move of the cursor, which must
-    // not put it back.
-    let reveals = computed(move || of(win, Preview::reveals));
     effect(move || {
-        reveals.get();
+        // Only these put the cursor somewhere; its own moves must not put it
+        // back.
+        preview.reveals();
         nsh_core::element::after_render(move || {
-            let (Some(file), Some(offset), Some(api)) = (
-                loaded(win),
-                of(win, Preview::current_offset),
-                handle.api::<EditorApi>(),
-            ) else {
+            let (Some(file), Some(api)) = (preview.loaded(), handle.api::<EditorApi>()) else {
                 return;
             };
-            let at = position_at(&file, offset);
+            let at = position_at(&file, preview.current_offset());
             api.set_selections(vec![EditorSelection::new(at, at)]);
             api.reveal_position(at, true);
         });
@@ -95,13 +86,16 @@ fn text_of(win: Win, Shown { path, file, .. }: Shown) -> impl IntoElement {
         .tab_size(TAB_WIDTH as u32)
         .font_family(SharedString::from(theme::MONO))
         .font_size(theme::MONO_SIZE)
-        .decorations(move || loaded(win).map_or_else(Vec::new, |file| matches(&file)))
+        .decorations(move || {
+            preview
+                .loaded()
+                .map_or_else(Vec::new, |file| matches(&file))
+        })
         .on_selection_change(move |selections: &Vec<EditorSelection>| {
-            let (Some(file), Some(selection)) = (loaded(win), selections.first()) else {
+            let (Some(file), Some(selection)) = (preview.loaded(), selections.first()) else {
                 return;
             };
-            let offset = offset_at(&file, selection.head);
-            win.act(|app, cx| app.preview_cursor_moved(offset, cx));
+            preview.cursor_moved(offset_at(&file, selection.head));
         })
 }
 

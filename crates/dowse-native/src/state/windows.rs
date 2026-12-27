@@ -4,14 +4,12 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::entity::*;
+use nsh_core::prelude::*;
 
 use crate::state::app::{SearchApp, TabsOpening};
-use crate::state::devtools;
-use crate::state::frames::{FrameId, Frames};
-use crate::state::hub::RepoHub;
-use crate::state::remote::Remote;
-use crate::state::tasks::TaskHub;
+use crate::state::frames::FrameId;
+use crate::state::work::act;
+use crate::state::{devtools, frames, hub, remote, tasks};
 use dowse_core::engine::config::ConfigDir;
 use dowse_core::engine::repo;
 use dowse_core::engine::session::{CloneDefaults, Session, WindowSession};
@@ -38,87 +36,75 @@ impl Opening {
     }
 }
 
-/// An open window.
-#[derive(Clone)]
-pub struct OpenWindow {
-    pub id: usize,
-    pub app: Entity<SearchApp>,
-    /// The saved workspace it shows. Kept here because a window asking which
-    /// window shows a file may be the one being updated, which nobody can
-    /// read meanwhile.
-    workspace: Option<PathBuf>,
-}
-
-impl OpenWindow {
-    pub fn focus(&self, cx: &mut App) {
-        Frames::focus(FrameId::Search(self.id), cx);
-    }
-}
-
+#[derive(Clone, Copy)]
 pub struct Windows {
-    next_id: usize,
-    config: ConfigDir,
+    next_id: Stored<usize>,
+    config: Stored<ConfigDir>,
     /// Recent workspaces and their scopes. Its windows are rebuilt from the
     /// open windows on every save.
-    session: Session,
+    session: Signal<Session>,
     /// Set when the session could not be read, so it is never overwritten.
     session_locked: bool,
-    /// A save is scheduled.
-    save_pending: bool,
+    /// Counts the requests to write the session down.
+    saves: Signal<u64>,
     /// Problems found while starting, for the first window to show.
-    startup_errors: Vec<String>,
+    startup_errors: Stored<Vec<String>>,
     /// Open windows, the most recently focused last.
-    open: Vec<OpenWindow>,
+    open: Stored<Vec<SearchApp>>,
 }
 
 impl Windows {
-    /// Read the settings and create the shared repository hub.
-    pub fn init(root: PathBuf, cx: &mut App) {
-        let config = ConfigDir::new(root);
-        let mut startup_errors = Vec::new();
+    /// No windows yet, with what the last session left in `config`. The
+    /// first to open tells of `startup_errors`.
+    pub fn new(config: ConfigDir, mut startup_errors: Vec<String>) -> Self {
         let (session, session_locked) = match Session::load(&config.session_file()) {
             Ok(session) => (session, false),
             Err(error) => {
-                startup_errors.push(format!(
-                    "{error:#}. Open windows will not be remembered until it is fixed."
-                ));
+                startup_errors.insert(
+                    0,
+                    format!("{error:#}. Open windows will not be remembered until it is fixed."),
+                );
                 (Session::default(), true)
             }
         };
-        startup_errors.extend(RepoHub::init(&config, cx));
-        cx.set_global(Self {
-            next_id: 0,
-            config,
-            session,
+        let windows = Self {
+            next_id: stored(1),
+            config: stored(config),
+            session: signal(session),
             session_locked,
-            save_pending: false,
-            startup_errors,
-            open: Vec::new(),
+            saves: signal(0),
+            startup_errors: stored(startup_errors),
+            open: stored(Vec::new()),
+        };
+        // Once for all that a change asked to save.
+        effect(move || {
+            if windows.saves.get() > 0 {
+                act(|| windows.save_now());
+            }
         });
+        windows
     }
 
     // ----- starting ------------------------------------------------------------
 
     /// Bring back the last session's windows, then carry out `command`. In
     /// the background, for the command line, open none.
-    pub fn start(command: Command, cx: &mut App) {
+    pub fn start(self, command: Command) {
         if command == Command::Background {
             log::info!("running in the background for the command line");
-            Remote::started_in_background(cx);
+            remote().started_in_background();
             return;
         }
-        Self::restore(cx);
-        Self::run(command, cx);
-        if Self::count(cx) == 0 {
-            Self::open_window(Opening::empty(), cx);
+        self.restore();
+        self.run(command);
+        if self.count() == 0 {
+            self.open_window(Opening::empty());
         }
     }
 
     /// Open the windows the session remembers.
-    fn restore(cx: &mut App) {
-        let restored: Vec<WindowSession> =
-            cx.global(|windows: &Self| windows.session.windows.clone());
-        for window in restored {
+    fn restore(self) {
+        for window in self.session.with(|session| session.windows.clone()) {
             let tabs = TabsOpening {
                 queries: window.tabs,
                 active: window.active_tab,
@@ -134,34 +120,36 @@ impl Windows {
                     scope: window.scope,
                 },
             };
-            Self::open_window_with_tabs(opening, tabs, cx);
+            self.open_window_with_tabs(opening, tabs);
         }
     }
 
     /// Carry out a command a later launch forwarded. Launching without
     /// arguments opens a new window, as `code` does, or brings back the last
     /// session when the app was running without windows.
-    pub fn forwarded(command: Command, cx: &mut App) {
+    pub fn forwarded(self, command: Command) {
         log::info!("a later launch asked for {command:?}");
         match command {
-            Command::Start if Self::count(cx) == 0 => {
-                Self::restore(cx);
-                if Self::count(cx) == 0 {
-                    Self::new_window(cx);
+            Command::Start if self.count() == 0 => {
+                self.restore();
+                if self.count() == 0 {
+                    self.open_window(Opening::empty());
                 }
             }
-            Command::Start => Self::new_window(cx),
-            command => Self::run(command, cx),
+            Command::Start => {
+                self.open_window(Opening::empty());
+            }
+            command => self.run(command),
         }
     }
 
     /// Carry out a command-line request in the running app.
-    pub fn run(command: Command, cx: &mut App) {
+    fn run(self, command: Command) {
         match command {
             Command::Background => {}
             Command::Start | Command::Help => {
-                if let Some(target) = Self::last(cx) {
-                    target.focus(cx);
+                if let Some(target) = self.last() {
+                    target.focus();
                 }
             }
             Command::Open {
@@ -169,50 +157,38 @@ impl Windows {
                 workspaces,
             } => {
                 if !folders.is_empty() {
-                    let hub = RepoHub::global(cx);
-                    let repos = hub
-                        .update(cx, |hub, _| hub.register(&folders, true))
-                        .unwrap_or_default();
-                    Self::open_window(
-                        Opening::Untitled {
-                            repos,
-                            scope: Vec::new(),
-                        },
-                        cx,
-                    );
+                    self.open_window(Opening::Untitled {
+                        repos: hub().register(&folders, true).unwrap_or_default(),
+                        scope: Vec::new(),
+                    });
                 }
                 for file in workspaces {
-                    Self::open_workspace(&file, cx);
+                    self.open_workspace(&file);
                 }
             }
             Command::Add(folders) => {
-                let target = match Self::last(cx) {
-                    Some(target) => target,
-                    None => Self::open_window(Opening::empty(), cx),
-                };
-                target
-                    .app
-                    .update(cx, |app, cx| app.add_repositories(folders, cx));
-                target.focus(cx);
+                let target = self
+                    .last()
+                    .unwrap_or_else(|| self.open_window(Opening::empty()));
+                target.add_repositories(folders);
+                target.focus();
             }
             Command::Remove(folders) => {
-                if let Some(target) = Self::last(cx) {
-                    target
-                        .app
-                        .update(cx, |app, cx| app.remove_folders(&folders, cx));
-                    target.focus(cx);
+                if let Some(target) = self.last() {
+                    target.remove_folders(&folders);
+                    target.focus();
                 }
             }
         }
     }
 
     /// Focus the window showing `file`, or open a new one for it.
-    pub fn open_workspace(file: &Path, cx: &mut App) {
+    fn open_workspace(self, file: &Path) {
         let file = repo::identity(file);
-        match Self::window_for(&file, cx) {
-            Some(window) => window.focus(cx),
+        match self.window_for(&file) {
+            Some(window) => window.focus(),
             None => {
-                Self::open_window(Opening::Saved(file), cx);
+                self.open_window(Opening::Saved(file));
             }
         }
     }
@@ -220,86 +196,68 @@ impl Windows {
     // ----- windows -------------------------------------------------------------
 
     /// Open a window on `opening`.
-    fn open_window(opening: Opening, cx: &mut App) -> OpenWindow {
-        Self::open_window_with_tabs(opening, TabsOpening::default(), cx)
+    pub fn open_window(self, opening: Opening) -> SearchApp {
+        self.open_window_with_tabs(opening, TabsOpening::default())
     }
 
     /// Open a window on `opening` with the search tabs of `tabs`.
-    fn open_window_with_tabs(opening: Opening, tabs: TabsOpening, cx: &mut App) -> OpenWindow {
-        let (id, count) = cx.global_mut(|windows: &mut Self| {
-            windows.next_id += 1;
-            (windows.next_id, windows.open.len())
+    fn open_window_with_tabs(self, opening: Opening, tabs: TabsOpening) -> SearchApp {
+        let id = self.next_id.with(|next| {
+            *next += 1;
+            *next - 1
         });
-        let app = cx.new(|cx| SearchApp::new(id, opening, tabs, cx));
-        let workspace = app.read(cx).workspace_file().map(Path::to_path_buf);
-        let open = OpenWindow { id, app, workspace };
-        cx.global_mut(|windows: &mut Self| windows.open.push(open.clone()));
+        let count = self.count();
+        let app = SearchApp::new(id, opening, tabs);
+        self.open.with(|open| open.push(app));
         // Once it can be found: what draws the window looks it up.
-        Frames::open(FrameId::Search(id), count, cx);
+        frames().open(FrameId::Search(id), count);
         log::info!("opened a window");
-        Self::save(cx);
-        open
-    }
-
-    /// Open a new window with an empty untitled workspace.
-    pub fn new_window(cx: &mut App) {
-        Self::open_window(Opening::empty(), cx);
+        self.save();
+        app
     }
 
     /// The most recently focused window.
-    fn last(cx: &App) -> Option<OpenWindow> {
-        cx.global(|windows: &Self| windows.open.last().cloned())
+    fn last(self) -> Option<SearchApp> {
+        self.open.with(|open| open.last().copied())
     }
 
-    /// What the open window `id` shows.
-    pub fn app(id: usize, cx: &App) -> Option<Entity<SearchApp>> {
-        cx.global(|windows: &Self| {
-            let window = windows.open.iter().find(|window| window.id == id)?;
-            Some(window.app.clone())
-        })
+    /// The open window `id`.
+    pub fn app(self, id: usize) -> Option<SearchApp> {
+        self.open
+            .with(|open| open.iter().copied().find(|window| window.id == id))
+    }
+
+    /// Tell every open window something.
+    pub fn each(self, f: impl Fn(SearchApp)) {
+        self.open.get().into_iter().for_each(f);
     }
 
     /// The window showing the saved workspace `file`.
-    pub fn window_for(file: &Path, cx: &App) -> Option<OpenWindow> {
-        cx.global(|windows: &Self| {
-            windows
-                .open
-                .iter()
-                .find(|window| window.workspace.as_deref() == Some(file))
-                .cloned()
-        })
+    pub fn window_for(self, file: &Path) -> Option<SearchApp> {
+        let mut windows = self.open.get().into_iter();
+        windows.find(|window| window.workspace.get().as_deref() == Some(file))
     }
 
     /// How many windows are open.
-    pub fn count(cx: &App) -> usize {
-        cx.global(|windows: &Self| windows.open.len())
-    }
-
-    /// The window `id` now shows `workspace`.
-    pub fn set_workspace(id: usize, workspace: Option<PathBuf>, cx: &mut App) {
-        cx.global_mut(|windows: &mut Self| {
-            if let Some(window) = windows.open.iter_mut().find(|window| window.id == id) {
-                window.workspace = workspace;
-            }
-        });
-        Self::save(cx);
+    pub fn count(self) -> usize {
+        self.open.with(|open| open.len())
     }
 
     /// Note that the window `id` was focused, so it is the target of `--add`.
-    pub fn activated(id: usize, cx: &mut App) {
-        let moved = cx.global_mut(|windows: &mut Self| {
-            let index = windows.open.iter().position(|window| window.id == id);
+    pub fn activated(self, id: usize) {
+        let moved = self.open.with(|open| {
+            let index = open.iter().position(|window| window.id == id);
             match index {
-                Some(index) if index + 1 < windows.open.len() => {
-                    let window = windows.open.remove(index);
-                    windows.open.push(window);
+                Some(index) if index + 1 < open.len() => {
+                    let window = open.remove(index);
+                    open.push(window);
                     true
                 }
                 _ => false,
             }
         });
         if moved {
-            Self::save(cx);
+            self.save();
         }
     }
 
@@ -307,33 +265,34 @@ impl Windows {
     /// developer tools close with it and the app quits, unless the command
     /// line is using it; the session keeps the window, to open it again next
     /// time.
-    pub fn closed(id: usize, cx: &mut App) {
-        let closed = cx.global_mut(|windows: &mut Self| {
-            let index = windows.open.iter().position(|window| window.id == id)?;
-            Some((windows.open.remove(index), windows.open.len()))
+    pub fn closed(self, id: usize) {
+        let closed = self.open.with(|open| {
+            let index = open.iter().position(|window| window.id == id)?;
+            Some(open.remove(index))
         });
-        let Some((window, left)) = closed else {
+        let Some(window) = closed else {
             return;
         };
-        Frames::close(FrameId::Search(id), cx);
-        window.app.update(cx, |app, cx| app.closed(cx));
+        frames().close(FrameId::Search(id));
+        window.closed();
+        let left = self.count();
         log::info!("closed a window; {left} search windows left");
         if left > 0 {
-            Self::save(cx);
+            self.save();
             return;
         }
-        devtools::close(cx);
-        Self::quit_if_unused(cx);
+        devtools().close();
+        self.quit_if_unused();
     }
 
     /// With no windows open, quit unless tasks or the command line use the app.
-    pub fn quit_if_unused(cx: &mut App) {
-        if Self::count(cx) > 0 || devtools::is_open(cx) {
+    pub fn quit_if_unused(self) {
+        if self.count() > 0 || devtools().is_open() {
             return;
         }
-        if TaskHub::keeps_app_running(cx) {
+        if tasks().keeps_app_running() {
             log::info!("staying in the background until the tasks finish");
-        } else if Remote::keeps_app_running(cx) {
+        } else if remote().keeps_app_running() {
             log::info!("staying in the background for the command line");
         } else {
             crate::system::quit();
@@ -341,110 +300,90 @@ impl Windows {
     }
 
     /// Problems found while starting, once.
-    pub fn take_startup_errors(cx: &mut App) -> Vec<String> {
-        cx.global_mut(|windows: &mut Self| std::mem::take(&mut windows.startup_errors))
+    pub fn take_startup_errors(self) -> Vec<String> {
+        self.startup_errors.replace(Vec::new())
     }
 
     // ----- the session ---------------------------------------------------------
 
-    pub fn config(cx: &App) -> ConfigDir {
-        cx.global(|windows: &Self| windows.config.clone())
+    pub fn config(self) -> ConfigDir {
+        self.config.get()
     }
 
-    pub fn workspaces_dir(cx: &App) -> PathBuf {
-        cx.global(|windows: &Self| windows.config.workspaces_dir())
-    }
-
-    pub fn recent(cx: &App) -> Vec<PathBuf> {
-        cx.global(|windows: &Self| windows.session.recent.clone())
+    pub fn recent(self) -> Vec<PathBuf> {
+        self.session.with(|session| session.recent.clone())
     }
 
     /// What the last clone from GitHub used.
-    pub fn clone_defaults(cx: &App) -> CloneDefaults {
-        cx.global(|windows: &Self| windows.session.clone.clone())
+    pub fn clone_defaults(self) -> CloneDefaults {
+        self.session.with(|session| session.clone.clone())
     }
 
-    pub fn set_clone_defaults(defaults: CloneDefaults, cx: &mut App) {
-        let changed = cx.global_mut(|windows: &mut Self| {
-            let changed = windows.session.clone != defaults;
-            windows.session.clone = defaults;
-            changed
-        });
-        if changed {
-            Self::save(cx);
-        }
+    pub fn set_clone_defaults(self, defaults: CloneDefaults) {
+        self.change_session(|session| session.clone = defaults);
     }
 
     /// The scope last used with the saved workspace `file`.
-    pub fn saved_scope(file: &Path, cx: &App) -> Vec<String> {
-        cx.global(|windows: &Self| windows.session.scopes.get(file).cloned())
+    pub fn saved_scope(self, file: &Path) -> Vec<String> {
+        self.session
+            .with(|session| session.scopes.get(file).cloned())
             .unwrap_or_default()
     }
 
     /// Put `file` at the top of the recent list.
-    pub fn remember(file: &Path, cx: &mut App) {
-        cx.global_mut(|windows: &mut Self| windows.session.remember(file));
-        Self::save(cx);
+    pub fn remember(self, file: &Path) {
+        self.change_session(|session| session.remember(file));
     }
 
     /// Take `file` off the recent list, as asked; the file and its saved
     /// scope stay.
-    pub fn forget_recent(file: &Path, cx: &mut App) {
-        cx.global_mut(|windows: &mut Self| windows.session.recent.retain(|recent| recent != file));
-        Self::save(cx);
+    pub fn forget_recent(self, file: &Path) {
+        self.change_session(|session| session.recent.retain(|recent| recent != file));
     }
 
     /// Drop a workspace file that can no longer be opened.
-    pub fn forget(file: &Path, cx: &mut App) {
-        cx.global_mut(|windows: &mut Self| windows.session.forget(file));
-        Self::save(cx);
+    pub fn forget(self, file: &Path) {
+        self.change_session(|session| session.forget(file));
     }
 
-    /// Write down the open windows, once the current update is over: windows
-    /// call this while they change, when they cannot be read.
-    pub fn save(cx: &mut App) {
-        let pending =
-            cx.global_mut(|windows: &mut Self| std::mem::replace(&mut windows.save_pending, true));
-        if !pending {
-            cx.defer(Self::save_now);
-        }
+    fn change_session(self, f: impl FnOnce(&mut Session)) {
+        self.session.update(f);
+        self.save();
     }
 
-    pub fn save_now(cx: &mut App) {
-        let open: Vec<Entity<SearchApp>> = cx.global(|windows: &Self| {
-            windows
-                .open
-                .iter()
-                .map(|window| window.app.clone())
-                .collect()
-        });
-        let states: Vec<WindowSession> = open
-            .iter()
-            .map(|app| app.read(cx).session_state())
+    /// Write down the open windows, once the change that asks for it is done.
+    pub fn save(self) {
+        self.saves.update(|count| *count += 1);
+    }
+
+    pub fn save_now(self) {
+        let windows: Vec<WindowSession> = self
+            .open
+            .get()
+            .into_iter()
+            .map(SearchApp::session_state)
             .collect();
-        cx.global_mut(|windows: &mut Self| windows.write_session(states));
-    }
-
-    fn write_session(&mut self, states: Vec<WindowSession>) {
-        self.save_pending = false;
-        if states.is_empty() {
+        if windows.is_empty() {
             // The last window closed: keep the session that still lists it.
             return;
         }
-        for state in &states {
-            if let Some(file) = &state.workspace {
-                self.session
-                    .scopes
-                    .insert(file.clone(), state.scope.clone());
+        let mut session = self.session.get();
+        for window in &windows {
+            if let Some(file) = &window.workspace {
+                session.scopes.insert(file.clone(), window.scope.clone());
             }
         }
-        self.session.windows = states;
+        session.windows = windows;
+        self.session.set(session.clone());
         if self.session_locked {
             return;
         }
         // Failing to remember windows is not worth interrupting anyone for.
-        if let Err(error) = self.session.save(&self.config.session_file()) {
+        if let Err(error) = session.save(&self.config.with(|config| config.session_file())) {
             log::warn!("could not save the session: {error:#}");
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

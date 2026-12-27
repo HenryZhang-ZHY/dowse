@@ -13,44 +13,43 @@ fn folder(files: &[(&str, &str)]) -> tempfile::TempDir {
 
 fn search(bench: &mut Bench, folder: &Path, text: &'static str) {
     bench.add_folder(folder);
-    bench.act(move |this, cx| {
-        this.tab().search_input.set(text);
-        this.run_search(false, cx);
+    bench.act(move |app| {
+        app.tab().search_input.set(text);
+        app.run_search(false);
     });
-    bench.until("the search", |this| {
-        !this.tab().searching && this.tab().results.is_some()
+    bench.until("the search", |app| {
+        !app.tab().searching.get() && app.tab().results.get().is_some()
     });
 }
 
 fn pick(bench: &mut Bench, path: &'static str, line: usize) {
-    bench.act(move |this, cx| {
-        let results = this.tab().results.as_ref().unwrap();
+    bench.act(move |app| {
+        let results = app.tab().results.get().unwrap();
         let file = (0..results.visible.len())
             .filter_map(|index| results.file(index))
             .find(|file| file.path == path)
-            .unwrap()
-            .clone();
-        this.pick_hit(file.repo, file.path, file.language, line, cx);
+            .unwrap();
+        app.pick_hit(file.into(), line);
     });
     loaded(bench);
 }
 
 fn loaded(bench: &mut Bench) {
-    bench.until("the preview", |this| {
-        let preview = this.tab().preview.as_ref();
-        preview.is_some_and(|preview| !matches!(preview.state, PreviewState::Loading))
+    bench.until("the preview", |app| {
+        let preview = app.tab().preview;
+        preview.file.get().is_some() && preview.state.get() != PreviewState::Loading
     });
 }
 
 fn step(bench: &mut Bench, forward: bool) {
-    bench.act(move |this, cx| this.step_match(forward, cx));
+    bench.act(move |app| app.step_match(forward));
     loaded(bench);
 }
 
 fn place(bench: &mut Bench) -> (String, usize, usize) {
-    bench.read(|this| {
-        let preview = this.tab().preview.as_ref().unwrap();
-        let (path, offset) = (preview.path.clone(), preview.current_offset());
+    bench.act(|app| {
+        let preview = app.tab().preview;
+        let (path, offset) = (preview.file.get().unwrap().path, preview.current_offset());
         (path, preview.current_line(), offset)
     })
 }
@@ -108,15 +107,13 @@ fn stepping_goes_on_from_where_the_user_put_the_cursor() {
     let mut bench = Bench::start();
     search(&mut bench, folder.path(), "foo");
     pick(&mut bench, "a.txt", 1);
-    bench.act(|this, cx| this.preview_cursor_moved(5, cx));
+    bench.act(|app| app.tab().preview.cursor_moved(5));
     step(&mut bench, true);
     assert_eq!(place(&mut bench), ("a.txt".into(), 3, 8));
 }
 
 fn reload(bench: &mut Bench) {
-    bench.act(|this, cx| {
-        this.load_preview(this.active_tab, false, cx);
-    });
+    bench.act(|app| app.tab().load_preview());
 }
 
 #[test]
@@ -127,8 +124,8 @@ fn a_file_cut_short_keeps_the_cursor_inside_it() {
     pick(&mut bench, "a.txt", 3);
     std::fs::write(folder.path().join("a.txt"), "changed").unwrap();
     reload(&mut bench);
-    bench.until("the changed file", |this| {
-        let preview = this.tab().preview.as_ref().unwrap();
+    bench.until("the changed file", |app| {
+        let preview = app.tab().preview;
         preview
             .loaded()
             .is_some_and(|file| file.text.contains("changed"))
@@ -146,12 +143,12 @@ fn searching_for_something_else_marks_the_file_without_moving_the_cursor() {
     pick(&mut bench, "a.txt", 2);
     let (before, reveals) = (place(&mut bench), reveals(&mut bench));
 
-    bench.act(|this, cx| {
-        this.tab().search_input.set("bar");
-        this.run_search(false, cx);
+    bench.act(|app| {
+        app.tab().search_input.set("bar");
+        app.run_search(false);
     });
-    bench.until("the new marks", |this| {
-        let preview = this.tab().preview.as_ref().unwrap();
+    bench.until("the new marks", |app| {
+        let preview = app.tab().preview;
         preview
             .loaded()
             .is_some_and(|file| file.matches[..] == [4, 12])
@@ -161,7 +158,7 @@ fn searching_for_something_else_marks_the_file_without_moving_the_cursor() {
 }
 
 fn reveals(bench: &mut Bench) -> u64 {
-    bench.read(|this| this.tab().preview.as_ref().unwrap().reveals())
+    bench.act(|app| app.tab().preview.reveals())
 }
 
 #[test]
@@ -171,13 +168,18 @@ fn hiding_the_preview_keeps_its_file_and_closing_it_does_not() {
     search(&mut bench, folder.path(), "foo");
     pick(&mut bench, "a.txt", 1);
     let shown = |bench: &mut Bench| {
-        bench.read(|this| (this.tab().preview_open, this.tab().preview.is_some()))
+        bench.act(|app| {
+            (
+                app.tab().preview_open.get(),
+                app.tab().preview.file.get().is_some(),
+            )
+        })
     };
-    bench.act(|this, cx| this.toggle_preview(cx));
+    bench.act(|app| app.toggle_preview());
     assert_eq!(shown(&mut bench), (false, true));
-    bench.act(|this, cx| this.toggle_preview(cx));
+    bench.act(|app| app.toggle_preview());
     assert_eq!(shown(&mut bench), (true, true));
-    bench.act(|this, cx| this.close_preview(cx));
+    bench.act(|app| app.close_preview());
     assert_eq!(shown(&mut bench), (false, false));
 }
 
@@ -188,8 +190,8 @@ fn a_file_that_went_away_says_so() {
     search(&mut bench, folder.path(), "foo");
     std::fs::remove_file(folder.path().join("a.txt")).unwrap();
     pick(&mut bench, "a.txt", 1);
-    assert!(bench.read(|this| {
-        let preview = this.tab().preview.as_ref().unwrap();
-        matches!(preview.state, PreviewState::Failed(_))
+    assert!(bench.act(|app| {
+        let preview = app.tab().preview;
+        matches!(preview.state.get(), PreviewState::Failed(_))
     }));
 }

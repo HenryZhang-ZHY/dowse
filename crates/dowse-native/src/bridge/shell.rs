@@ -9,11 +9,10 @@ use nsh_core::prelude::*;
 
 use crate::components::highlight;
 use crate::components::ui::theme;
-use crate::entity::{act, look};
 use crate::state::commands::Cmd;
-use crate::state::frames::{FrameId, Frames};
-use crate::state::windows::Windows;
-use crate::state::{self, devtools};
+use crate::state::frames::FrameId;
+use crate::state::work::act;
+use crate::state::{self, devtools, frames, windows};
 use crate::system;
 use dowse_core::ipc::Incoming;
 use dowse_core::launch::Command;
@@ -82,36 +81,31 @@ impl Shell {
             // may keep running for the command line.
             set_quit_mode(QuitMode::Explicit);
             std::thread::spawn(highlight::warm_up);
-            act(|cx| {
-                state::init(start.config_root, cx);
-                state::start(start.command, start.incoming, cx);
+            act(|| {
+                state::init(start.config_root);
+                state::start(start.command, start.incoming);
             });
         }
         super::kept(|| {
-            look(|cx| {
-                let frames = Frames::global(cx);
-                let frames = frames.read(cx);
-                frames
-                    .all()
-                    .iter()
-                    .map(|frame| Frame {
-                        window: match frame.id {
-                            FrameId::Search(id) => id as u32,
-                            FrameId::DevTools => 0,
-                        },
-                        slot: frame.slot as u32,
-                        focus: frame.focus,
-                    })
-                    .collect()
-            })
+            let frames = frames().all().into_iter();
+            frames
+                .map(|frame| Frame {
+                    window: match frame.id {
+                        FrameId::Search(id) => id as u32,
+                        FrameId::DevTools => 0,
+                    },
+                    slot: frame.slot as u32,
+                    focus: frame.focus,
+                })
+                .collect()
         })
     }
 
     /// The window was closed; 0 is the developer tools.
     pub fn closed(window: u32, _cx: &mut ModuleCx) {
-        act(|cx| match window {
-            0 => devtools::closed(cx),
-            window => Windows::closed(window as usize, cx),
+        act(|| match window {
+            0 => devtools().closed(),
+            window => windows().closed(window as usize),
         });
     }
 
@@ -145,6 +139,6 @@ impl Shell {
 
     /// Takes a workspace file off the recent list.
     pub fn forget_recent(file: String, _cx: &mut ModuleCx) {
-        act(|cx| Windows::forget_recent(&PathBuf::from(file), cx));
+        act(|| windows().forget_recent(&PathBuf::from(file)));
     }
 }

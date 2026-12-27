@@ -10,12 +10,12 @@ use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Root};
 use nsh_testing::Headless;
 
-use crate::entity::{App, Context, Entity, act};
-use crate::state;
-use crate::state::app::{SearchApp, TabsOpening};
+use crate::state::app::SearchApp;
 use crate::state::windows::Opening;
+use crate::state::work::act;
+use crate::state::{self, hub, windows};
 
-type Job = Box<dyn FnOnce(&Entity<SearchApp>, &mut App) + Send>;
+type Job = Box<dyn FnOnce(SearchApp) + Send>;
 
 /// How long background work may take.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -35,12 +35,12 @@ fn Stage(props: StageProps) -> impl IntoElement {
     let jobs = JOBS.lock().unwrap().remove(&config).unwrap();
     let config = PathBuf::from(config);
     spawn(async move {
-        let app = act(|cx| {
-            state::init(config, cx);
-            cx.new(|cx| SearchApp::new(0, Opening::empty(), TabsOpening::default(), cx))
+        let app = act(|| {
+            state::init(config);
+            windows().open_window(Opening::empty())
         });
         while let Ok(job) = jobs.recv().await {
-            act(|cx| job(&app, cx));
+            act(|| job(app));
         }
     });
     view()
@@ -73,14 +73,11 @@ impl Bench {
     }
 
     /// `f` on the window's state, and what it set off at once.
-    pub fn act<R: Send + 'static>(
-        &mut self,
-        f: impl FnOnce(&mut SearchApp, &mut Context<SearchApp>) -> R + Send + 'static,
-    ) -> R {
+    pub fn act<R: Send + 'static>(&mut self, f: impl FnOnce(SearchApp) -> R + Send + 'static) -> R {
         let (sender, reply) = mpsc::channel();
         self.jobs
-            .send_blocking(Box::new(move |app, cx| {
-                sender.send(app.update(cx, f)).unwrap();
+            .send_blocking(Box::new(move |app| {
+                sender.send(f(app)).unwrap();
             }))
             .unwrap();
         let deadline = Instant::now() + PATIENCE;
@@ -94,17 +91,10 @@ impl Bench {
         }
     }
 
-    pub fn read<R: Send + 'static>(
-        &mut self,
-        f: impl FnOnce(&SearchApp) -> R + Send + 'static,
-    ) -> R {
-        self.act(|app, _| f(app))
-    }
-
     /// Let background work, and the short waits around it, make `done` true.
-    pub fn until(&mut self, what: &str, done: fn(&SearchApp) -> bool) {
+    pub fn until(&mut self, what: &str, done: impl Fn(SearchApp) -> bool + Clone + Send + 'static) {
         let deadline = Instant::now() + PATIENCE;
-        while !self.read(done) {
+        while !self.act(done.clone()) {
             assert!(Instant::now() < deadline, "{what} never happened");
             std::thread::sleep(Duration::from_millis(5));
             self.pass(Duration::from_millis(20));
@@ -119,12 +109,6 @@ impl Bench {
     /// Make the window search `folder`.
     pub fn add_folder(&mut self, folder: &Path) {
         let folder = folder.to_path_buf();
-        self.act(|app, cx| {
-            let ids = app
-                .hub
-                .update(cx, |hub, _| hub.register(&[folder], false))
-                .unwrap();
-            app.set_members(ids, cx);
-        });
+        self.act(|app| app.set_members(hub().register(&[folder], false).unwrap()));
     }
 }

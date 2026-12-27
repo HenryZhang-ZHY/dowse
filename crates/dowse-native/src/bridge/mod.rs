@@ -14,21 +14,20 @@ pub mod updates;
 
 use nsh_core::prelude::*;
 
-use crate::entity::{App, Context, act, look};
 use crate::state::app::SearchApp;
-use crate::state::windows::Windows;
+use crate::state::windows;
+use crate::state::work::act;
 
 /// What the window shows of the app, following it.
 fn view<T: Default + Clone + PartialEq + 'static>(
     window: u32,
-    read: impl Fn(&SearchApp, &App) -> T + 'static,
+    read: impl Fn(SearchApp) -> T + 'static,
 ) -> Memo<T> {
     kept(move || {
-        look(|cx| {
-            Windows::app(window as usize, cx)
-                .map(|app| read(&app.read(cx), cx))
-                .unwrap_or_default()
-        })
+        windows()
+            .app(window as usize)
+            .map(&read)
+            .unwrap_or_default()
     })
 }
 
@@ -39,10 +38,10 @@ fn kept<T: Clone + PartialEq + 'static>(read: impl Fn() -> T + 'static) -> Memo<
 }
 
 /// Change the window's state.
-fn ask(window: u32, f: impl FnOnce(&mut SearchApp, &mut Context<SearchApp>)) {
-    act(|cx| {
-        if let Some(app) = Windows::app(window as usize, cx) {
-            app.update(cx, f);
+fn ask(window: u32, f: impl FnOnce(SearchApp)) {
+    act(|| {
+        if let Some(app) = windows().app(window as usize) {
+            f(app);
         }
     });
 }

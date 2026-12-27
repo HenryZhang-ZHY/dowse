@@ -7,11 +7,10 @@ use nsh_core::prelude::*;
 use super::search::tag_label;
 use super::{ask, view};
 use crate::components::ui::Tick;
-use crate::entity::App;
 use crate::state::app::SearchApp;
 use crate::state::hub::{IndexActivity, IndexJob, RepoView};
 use crate::state::manager::Section;
-use crate::state::tasks::TaskHub;
+use crate::state::{hub, tasks};
 use crate::system;
 use dowse_core::app::format;
 use dowse_core::engine::index::display_path;
@@ -132,11 +131,11 @@ pub struct SettingsLook {
 impl Repositories {
     /// The page's own header.
     pub fn page(window: u32, _cx: &mut ModuleCx) -> Memo<PageLook> {
-        view(window, |app, cx| PageLook {
-            section: app.manager.section,
+        view(window, |app| PageLook {
+            section: app.manager.section.get(),
             workspace: app.workspace_name(),
-            repositories: app.members.len() as u32,
-            tasks: TaskHub::global(cx).read(cx).active_count() as u32,
+            repositories: app.members.with(Vec::len) as u32,
+            tasks: tasks().active_count() as u32,
         })
     }
 
@@ -163,29 +162,27 @@ impl Repositories {
 
     /// Selects the repository, or no longer.
     pub fn toggle_selected(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.toggle_selected(&id, cx));
+        ask(window, |app| app.toggle_selected(&id));
     }
 
     /// Shows the repository's settings below its row, or hides them.
     pub fn toggle_expanded(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.toggle_expanded_repo(&id, cx));
+        ask(window, |app| app.toggle_expanded_repo(&id));
     }
 
     /// Fetches, and fast-forwards the default branch when that is safe.
     pub fn pull(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.pull_repos(vec![id], cx));
+        ask(window, |app| app.pull_repos(vec![id]));
     }
 
     /// Reads the files that changed into the repository's index.
     pub fn update_index(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.queue_index(&id, cx));
+        ask(window, |app| app.index_repos(&[id], IndexJob::Update));
     }
 
     /// Builds the repository's index again from every file.
     pub fn rebuild_index(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
-            app.index_repos(&[id], IndexJob::Rebuild, cx)
-        });
+        ask(window, |app| app.index_repos(&[id], IndexJob::Rebuild));
     }
 
     /// Shows the repository in the file manager.
@@ -195,7 +192,7 @@ impl Repositories {
 
     /// Copies the repository's folder.
     pub fn copy_path(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.copy_path(&id, cx));
+        ask(window, |app| app.copy_path(&id));
     }
 
     /// Copies the option that makes tgrep use the index in `folder`.
@@ -205,7 +202,7 @@ impl Repositories {
 
     /// Takes the repository out of the workspace.
     pub fn remove(window: u32, id: String, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| app.remove_repository(&id, cx));
+        ask(window, |app| app.remove_repository(&id));
     }
 
     /// How often to pull the repository, or without an `id` those selected;
@@ -217,9 +214,9 @@ impl Repositories {
         _cx: &mut ModuleCx,
     ) {
         let every = every.and_then(|every| every.parse().ok());
-        ask(window, |app, cx| {
+        ask(window, |app| {
             let ids = id.map_or_else(|| app.selected_ids(), |id| vec![id]);
-            app.set_pull_every(&ids, every, cx);
+            app.set_pull_every(&ids, every);
         });
     }
 
@@ -231,21 +228,21 @@ impl Repositories {
         location: Option<Location>,
         _cx: &mut ModuleCx,
     ) {
-        ask(window, |app, cx| {
+        ask(window, |app| {
             let ids = id.map_or_else(|| app.selected_ids(), |id| vec![id]);
-            app.set_index_location(&ids, location.map(Into::into), cx);
+            app.set_index_location(&ids, location.map(Into::into));
         });
     }
 
     /// Where indexes are kept unless a repository says otherwise.
     pub fn set_default_location(window: u32, location: Location, _cx: &mut ModuleCx) {
-        ask(window, |app, cx| {
-            let mut settings = app.hub.read(cx).index_settings().clone();
+        ask(window, |app| {
+            let mut settings = hub().settings().index;
             settings.location = match location {
                 Location::Inside => None,
                 Location::Outside => Some(IndexLocation::External),
             };
-            app.set_index_settings(settings, cx);
+            app.set_index_settings(settings);
         });
     }
 }
@@ -259,12 +256,12 @@ pub fn chosen(selected: usize, shown: usize) -> Tick {
     }
 }
 
-fn list(app: &SearchApp, cx: &App) -> RepositoriesLook {
-    let total = app.members.len();
+fn list(app: SearchApp) -> RepositoriesLook {
+    let total = app.members.with(Vec::len);
     let rows: Vec<RepositoryLook> = app
-        .managed_repos(cx)
+        .managed_repos()
         .into_iter()
-        .map(|repo| repository(app, repo, cx))
+        .map(|repo| repository(app, repo))
         .collect();
     RepositoriesLook {
         any: total > 0,
@@ -275,16 +272,14 @@ fn list(app: &SearchApp, cx: &App) -> RepositoriesLook {
         },
         selected: app.selected_ids().len() as u32,
         tick: chosen(rows.iter().filter(|row| row.selected).count(), rows.len()),
-        location: app.hub.read(cx).index_settings().location().into(),
+        location: hub().settings().index.location().into(),
         rows,
     }
 }
 
-fn repository(app: &SearchApp, repo: RepoView, cx: &App) -> RepositoryLook {
-    let manager = &app.manager;
+fn repository(app: SearchApp, repo: RepoView) -> RepositoryLook {
+    let manager = app.manager;
     let id = &repo.info.id;
-    let tasks = TaskHub::global(cx);
-    let tasks = tasks.read(cx);
     RepositoryLook {
         id: id.clone(),
         name: repo.info.name.clone(),
@@ -299,8 +294,8 @@ fn repository(app: &SearchApp, repo: RepoView, cx: &App) -> RepositoryLook {
             IndexActivity::Failed(_) | IndexActivity::Missing
         ),
         missing: repo.activity == IndexActivity::Missing,
-        pulling: tasks.is_pulling(id),
-        pull: tasks.last_pull(id).map(|record| PullNote {
+        pulling: tasks().is_pulling(id),
+        pull: tasks().last_pull(id).map(|record| PullNote {
             ok: record.ok,
             text: format!(
                 "{} · {}",
@@ -308,17 +303,16 @@ fn repository(app: &SearchApp, repo: RepoView, cx: &App) -> RepositoryLook {
                 format::ago(record.at, SystemTime::now())
             ),
         }),
-        selected: manager.selected.contains(id),
-        expanded: manager.expanded.as_ref() == Some(id),
-        location: app.hub.read(cx).own_index_location(id).map(Into::into),
+        selected: manager.selected.with(|selected| selected.contains(id)),
+        expanded: manager.expanded.with(|open| open.as_ref() == Some(id)),
+        location: hub().own_index_location(id).map(Into::into),
         index_folder: repo.index_dir.as_deref().map(display_path),
         warning: repo.note.clone(),
     }
 }
 
-fn settings(app: &SearchApp, cx: &App) -> SettingsLook {
-    let hub = app.hub.read(cx);
-    let index = hub.index_settings();
+fn settings(app: SearchApp) -> SettingsLook {
+    let index = hub().settings().index;
     SettingsLook {
         location: index.location().into(),
         folder: display_path(&index.external_dir()),
@@ -327,7 +321,7 @@ fn settings(app: &SearchApp, cx: &App) -> SettingsLook {
 }
 
 #[cfg(windows)]
-fn explorer(app: &SearchApp) -> Option<ExplorerLook> {
+fn explorer(app: SearchApp) -> Option<ExplorerLook> {
     use dowse_core::app::shell::State;
     app.manager.explorer_state().map(|(_, state)| match state {
         State::Missing => ExplorerLook::Missing,
@@ -337,7 +331,7 @@ fn explorer(app: &SearchApp) -> Option<ExplorerLook> {
 }
 
 #[cfg(not(windows))]
-fn explorer(_: &SearchApp) -> Option<ExplorerLook> {
+fn explorer(_: SearchApp) -> Option<ExplorerLook> {
     None
 }
 

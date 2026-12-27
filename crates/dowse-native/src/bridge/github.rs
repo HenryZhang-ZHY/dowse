@@ -1,14 +1,15 @@
 //! Cloning an owner's repositories from GitHub, but for the repositories
 //! themselves.
 
+use std::collections::BTreeSet;
+
 use nsh_core::prelude::*;
 
 use super::{ask, view};
 use crate::components::ui::Icon;
-use crate::entity::App;
 use crate::state::app::SearchApp;
-use crate::state::manager::ListingState;
-use crate::state::tasks::TaskHub;
+use crate::state::manager::{Listing, ListingState};
+use crate::state::tasks;
 use dowse_core::app::format;
 use dowse_core::engine::github::{self, CloneMode};
 use dowse_core::engine::tasks::TaskKind;
@@ -86,46 +87,42 @@ impl Github {
             .into_iter()
             .find(|mode| mode.label() == label);
         if let Some(mode) = mode {
-            ask(window, |app, cx| {
-                app.manager.github.mode = mode;
-                cx.notify();
-            });
+            ask(window, |app| app.manager.github.mode.set(mode));
         }
     }
 
     /// How often to pull the clones; without an interval, never.
     pub fn set_pull_every(window: u32, every: Option<String>, _cx: &mut ModuleCx) {
         let every = every.and_then(|every| every.parse().ok());
-        ask(window, |app, cx| {
-            app.manager.github.pull_every = every;
-            cx.notify();
-        });
+        ask(window, |app| app.manager.github.pull_every.set(every));
     }
 }
 
-fn look_of(app: &SearchApp, cx: &App) -> GithubLook {
-    let github = &app.manager.github;
-    let listed = github.listing.repos().len();
-    let (said, failed) = said(app);
-    let picked = github.selected.len();
+fn look_of(app: SearchApp) -> GithubLook {
+    let github = app.manager.github;
+    let listing = github.listing.get();
+    let listed = listing.repos.len();
+    let visible = github.visible.with(Vec::len);
+    let (said, failed) = said(&listing);
+    let picked = github.selected.with(BTreeSet::len);
     let root = app.destination_root();
     GithubLook {
         said,
         failed,
-        loading: github.listing.is_loading(),
+        loading: listing.is_loading(),
         listed: listed > 0,
-        me: github.me.clone(),
-        forks: github.forks,
-        archived: github.archived,
-        shown: match (github.visible.len(), listed) {
+        me: github.me.get(),
+        forks: github.forks.get(),
+        archived: github.archived.get(),
+        shown: match (visible, listed) {
             (_, 0) => String::new(),
             (shown, listed) if shown == listed => format!("{shown} shown"),
             (shown, listed) => format!("{shown} of {listed} shown"),
         },
-        any: !github.visible.is_empty(),
-        nothing: nothing(app),
-        mode: github.mode.into(),
-        pull_every: github.pull_every.map(|every| every.to_string()),
+        any: visible > 0,
+        nothing: nothing(&listing, visible),
+        mode: github.mode.get().into(),
+        pull_every: github.pull_every.get().map(|every| every.to_string()),
         clone: match picked {
             0 => "Clone".into(),
             picked => format!(
@@ -138,7 +135,7 @@ fn look_of(app: &SearchApp, cx: &App) -> GithubLook {
             Some(root) => format!(
                 "Each goes to {}, tagged owner:<owner>, and joins this workspace when it finishes. Clones run in the background, {} at a time; see Tasks.",
                 github::clone_destination(&root, "<owner>/<name>").display(),
-                TaskHub::global(cx).read(cx).limit(TaskKind::Clone)
+                tasks().limit(TaskKind::Clone)
             ),
             None => {
                 "Choose the folder clones go under; each goes to <folder>/<owner>/<name>.".into()
@@ -148,10 +145,9 @@ fn look_of(app: &SearchApp, cx: &App) -> GithubLook {
 }
 
 /// What the listing says of itself, and whether that is an error.
-fn said(app: &SearchApp) -> (String, bool) {
-    let listing = &app.manager.github.listing;
+fn said(listing: &Listing) -> (String, bool) {
     let owner = &listing.owner;
-    let listed = listing.repos().len();
+    let listed = listing.repos.len();
     let repositories = format::plural(listed, "repository", "repositories");
     let said = match &listing.state {
         ListingState::NotLoaded => String::new(),
@@ -175,13 +171,12 @@ fn said(app: &SearchApp) -> (String, bool) {
     (said, false)
 }
 
-fn nothing(app: &SearchApp) -> Option<Nothing> {
-    let github = &app.manager.github;
-    if !github.visible.is_empty() {
+fn nothing(listing: &Listing, visible: usize) -> Option<Nothing> {
+    if visible > 0 {
         return None;
     }
-    let listed = github.listing.repos().len();
-    let (icon, title, detail) = match &github.listing.state {
+    let listed = listing.repos.len();
+    let (icon, title, detail) = match &listing.state {
         ListingState::NotLoaded | ListingState::Loading => return None,
         ListingState::Failed(error) if listed == 0 => (
             Icon::Github,
