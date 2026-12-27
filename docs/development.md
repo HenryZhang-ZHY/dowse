@@ -137,17 +137,39 @@ The GPUI desktop interface implemented using [GPUI Kit](https://gpui-kit.com):
 
 ### Graphical Interface, nsh (`crates/dowse-nsh/`)
 
-The same interface on [nsh](https://nsh.dev). State and views are apart, and depend one
-way: views read the state and call it; the state knows no view.
+The same interface on [nsh](https://nsh.dev), in two languages. Pages are TSX, which is
+how nsh apps are written; the state, and what is drawn for every line of a result, is Rust.
+They depend one way: pages follow the state and ask it for changes; the state knows no
+page.
 
-- `src/entity.rs`: Shared state outside any view: entities, their notifications and tasks.
-  The names follow GPUI's, so the state modules stay comparable with `src/ui/`.
-- `src/state/`: What the app knows and does, one module for each of `src/ui/`'s.
-- `src/views/`: What the windows show, one module per part of the window.
-- `src/ui/`: The look of the controls, over nsh's unstyled ones.
-- `src/system.rs`: The clipboard, file dialogs, other programs and quitting.
-- `tests/flows.rs`: What a user does in a window, run through the real views without a
+- `app/`: The pages, in TSX. `App.tsx` shows the windows the state wants; `search/`,
+  `repositories/`, `dialogs/` and `tools/` hold their pages, `ui/` the look of the
+  controls, over nsh's unstyled ones. `theme.json` has the colours nsh's theme lacks.
+  Pages decide nothing: a text that depends on the state comes from the state.
+- `native/` (the crate `dowse-native`): What the pages stand on.
+  - `src/state/`: What the app knows and does, one module for each of `src/ui/`'s.
+    `commands.rs` is the one table of commands and their keys.
+  - `src/bridge/`: The state as the pages see it: plain values to follow, and requests.
+  - `src/components/`: What has to keep up with thousands of rows or with typing: the
+    snippets, the results table, the preview's text, the GitHub list, the log, and the
+    input boxes.
+  - `src/entity.rs`: Shared state outside any page: entities, their notifications and
+    tasks. The names follow GPUI's, so the state modules stay comparable with `src/ui/`.
+  - `src/system.rs`: The clipboard, file dialogs, other programs and quitting.
+- `build.rs`: Bundles the pages and compiles them into the program, so nothing is
+  installed beside it. Building needs no Node.js.
+- `tests/flows.rs`: What a user does in a window, run through the real pages without a
   display.
+
+A build also writes the types of nsh and `dowse-native` to `app/.nsh/` (not committed).
+Editors use them, and the type checker does:
+
+```bash
+cargo build -p dowse-nsh
+npx -p typescript tsc -p crates/dowse-nsh/app --noEmit
+```
+
+After changing what `native/` exports, build once before checking the pages.
 
 nsh's crates move together: change their versions in `Cargo.toml` in one step. To retire
 the GPUI edition, delete `src/ui/` and `src/main.rs` with the `gpui` feature; to retire
@@ -192,7 +214,7 @@ Run the test suite with:
 
 ```bash
 cargo test
-cargo test -p dowse-nsh
+cargo test -p dowse-native -p dowse-nsh
 ```
 
 - **In-Memory and Isolated Engine Tests**: Engine tests construct temporary repositories
@@ -200,8 +222,8 @@ cargo test -p dowse-nsh
   verifying complete round-trip search behavior without side effects.
 - **Integration Tests**: Tests in `src/ui/history/tests.rs` and `src/ui/preview/tests.rs`
   validate navigation and editor components using GPUI's test harness.
-- **nsh Edition Tests**: The state is tested on nsh's engine with a clock the test moves,
-  and `tests/flows.rs` drives whole windows headlessly by label and text.
+- **nsh Edition Tests**: The state is tested on nsh's engine with a clock the test moves
+  (`dowse-native`), and `tests/flows.rs` drives whole windows headlessly by label and text.
 - **Ignored Live Network Tests**: Two network-dependent tests verify GitHub release
   fetching and package installation against the live GitHub API:
   ```bash

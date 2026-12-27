@@ -5,7 +5,7 @@
 dowse 同时发布两个版本，功能相同，区别只在于窗口由什么来绘制：
 
 - **GPUI 版**：标准版，由 [GPUI](https://github.com/zed-industries/zed) 在 GPU 上绘制。
-- **nsh 版**：实验版，由 [Native Shell](https://nsh.dev) 使用各平台的原生视图绘制。
+- **nsh 版**：实验版，由 [Native Shell](https://nsh.dev) 使用各平台的原生视图绘制。页面按 nsh 推荐的方式用 TSX 编写，引擎和长列表用 Rust；页面会编译进程序。
 
 - [实验安排](#实验安排)
 - [安装与切换](#安装与切换)

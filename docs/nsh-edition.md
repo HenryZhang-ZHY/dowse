@@ -7,7 +7,8 @@ the windows:
 
 - **GPUI**, the standard edition, drawn on the GPU by [GPUI](https://github.com/zed-industries/zed).
 - **nsh**, an experiment, drawn with the platform's own views by
-  [Native Shell](https://nsh.dev).
+  [Native Shell](https://nsh.dev). Its pages are written in TSX, as nsh recommends, and
+  its engine and long lists in Rust; the pages are compiled into the program.
 
 - [The Experiment](#the-experiment)
 - [Install or Switch](#install-or-switch)

@@ -124,14 +124,26 @@ dowse 采用无头（Headless）核心引擎与硬件加速 UI 表现层完全�
 
 ### nsh 桌面界面 (`crates/dowse-nsh/`)
 
-用 [nsh](https://nsh.dev) 实现的同一套界面。状态与视图分离，且只有单向依赖：视图读取并调用状态，状态不知道任何视图。
+用 [nsh](https://nsh.dev) 实现的同一套界面，分别用两种语言编写：页面用 TSX，这是 nsh 推荐的写法；状态，以及需要为每一行结果绘制的部分，用 Rust。依赖是单向的：页面跟随状态并向它发出请求，状态不知道任何页面。
 
-- `src/entity.rs`：视图之外的共享状态，包括实体、变更通知与任务。命名沿用 GPUI，便于与 `src/ui/` 对照。
-- `src/state/`：应用的数据与行为，与 `src/ui/` 的模块一一对应。
-- `src/views/`：窗口显示的内容，每个模块对应窗口的一个部分。
-- `src/ui/`：在 nsh 无样式控件之上定义的外观。
-- `src/system.rs`：剪贴板、文件对话框、启动其他程序与退出。
-- `tests/flows.rs`：不需要显示器，通过真实视图模拟用户在窗口中的操作。
+- `app/`：TSX 页面。`App.tsx` 显示状态要求打开的窗口；各个页面在 `search/`、`repositories/`、`dialogs/` 和 `tools/` 中；`ui/` 在 nsh 无样式控件之上定义外观；`theme.json` 补充 nsh 主题里没有的颜色。页面不做判断：随状态变化的文字都由状态给出。
+- `native/`（crate 名为 `dowse-native`）：页面所依赖的部分。
+  - `src/state/`：应用的数据与行为，与 `src/ui/` 的模块一一对应。所有命令及其快捷键都在 `commands.rs` 这一张表里。
+  - `src/bridge/`：页面眼中的状态，包括可以跟随的普通值和可以发出的请求。
+  - `src/components/`：必须跟得上数千行数据或键盘输入的部分，包括结果片段、结果表格、预览文本、GitHub 仓库列表、日志和输入框。
+  - `src/entity.rs`：页面之外的共享状态，包括实体、变更通知与任务。命名沿用 GPUI，便于与 `src/ui/` 对照。
+  - `src/system.rs`：剪贴板、文件对话框、启动其他程序与退出。
+- `build.rs`：打包页面并编译进程序，因此程序旁边不需要附带任何文件。编译不需要 Node.js。
+- `tests/flows.rs`：不需要显示器，通过真实页面模拟用户在窗口中的操作。
+
+每次编译还会把 nsh 和 `dowse-native` 的类型写入 `app/.nsh/`（不提交），供编辑器和类型检查使用：
+
+```bash
+cargo build -p dowse-nsh
+npx -p typescript tsc -p crates/dowse-nsh/app --noEmit
+```
+
+修改 `native/` 导出的内容后，先编译一次再检查页面。
 
 nsh 的各个 crate 版本必须一致，升级时请在 `Cargo.toml` 中一起修改。淘汰 GPUI 版时，删除 `src/ui/`、`src/main.rs` 和 `gpui` feature；淘汰 nsh 版时，删除这个 crate。
 
@@ -174,12 +186,12 @@ nsh 的各个 crate 版本必须一致，升级时请在 `Cargo.toml` 中一起�
 
 ```bash
 cargo test
-cargo test -p dowse-nsh
+cargo test -p dowse-native -p dowse-nsh
 ```
 
 - **隔离的内存与临时索引测试**：引擎单元测试通过 `tempfile` 在独立的系统临时目录中构建真实的 Git 仓库与 tgrep Trigram 索引，完整验证端到端检索行为且不产生任何环境副作用。
 - **GPUI 界面集成测试**：位于 `src/ui/history/tests.rs` 与 `src/ui/preview/tests.rs`，利用 GPUI 提供的虚拟测试运行器验证历史导航与编辑器交互。
-- **nsh 版测试**：状态层在 nsh 引擎上测试，时钟由测试推进；`tests/flows.rs` 通过标签和文字无头驱动整个窗口。
+- **nsh 版测试**：状态层（`dowse-native`）在 nsh 引擎上测试，时钟由测试推进；`tests/flows.rs` 通过标签和文字无头驱动整个窗口。
 - **依赖真实网络的测试**：两个依赖外部网络的测试用于验证与 GitHub Releases 接口的通讯与安装逻辑，默认跳过，需要时显式执行：
   ```bash
   cargo test -- --ignored
