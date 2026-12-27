@@ -2,8 +2,8 @@
 
 # The Desktop Application
 
-dowse provides a hardware-accelerated, responsive desktop application built with
-[GPUI](https://github.com/zed-industries/zed) (via [GPUI Kit](https://gpui-kit.com)).
+dowse provides a responsive desktop application drawn with the platform's own views by
+[nsh](https://nsh.dev).
 It combines multi-repository search, real-time query evaluation, live file preview,
 and automated git synchronization in a clean, keyboard-friendly interface.
 
@@ -19,8 +19,7 @@ and automated git synchronization in a clean, keyboard-friendly interface.
 - [Menu, Command Palette, and Shortcuts](#menu-command-palette-and-shortcuts)
 - [Developer Tools](#developer-tools)
 
-This page applies to both editions of dowse, GPUI and the experimental
-[nsh edition](nsh-edition.md). For query syntax details, see [Searching](search.md). For how trigram indexes are built
+For query syntax details, see [Searching](search.md). For how trigram indexes are built
 and maintained, see [Indexes](indexes.md).
 
 ---
@@ -57,7 +56,7 @@ Launching dowse follows conventions familiar from VS Code's `code` CLI:
 > [!NOTE]
 > Only one dowse process runs at a time. Launching `dowse` while an instance is active
 > forwards commands over a local socket to the running application and exits immediately.
-> Each distinct [settings directory](install.md#where-settings-live) (`DOWSE_CONFIG_DIR`)
+> Each distinct [settings directory](install.md#where-configuration-and-data-live) (`DOWSE_CONFIG_DIR`)
 > maintains its own independent process.
 
 ---
@@ -187,7 +186,7 @@ dowse offers two presentation modes for search results:
 
 ### 1. Snippet View _(Default)_
 
-- Displays matching lines syntax-highlighted via Tree-sitter grammars with contextual lines.
+- Displays matching lines syntax-highlighted via TextMate grammars with contextual lines.
 - Highlights query terms and regex matches in distinct accents.
 - Files with numerous matches collapse gracefully ("Show N more matches").
 

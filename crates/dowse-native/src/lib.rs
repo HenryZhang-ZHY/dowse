@@ -1,6 +1,6 @@
 //! What dowse's pages stand on in Rust: the app's state, and the views
 //! drawn from more than fits on a screen. The pages are TSX
-//! (`crates/dowse-nsh/app`) and import what [`registry`] lists;
+//! (`crates/dowse/app`) and import what [`registry`] lists;
 //! `docs/development.md` says where the line runs.
 
 pub mod bridge;

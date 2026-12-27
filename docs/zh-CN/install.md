@@ -15,13 +15,11 @@
 
 前往 [GitHub Releases](https://github.com/HenryZhang-ZHY/dowse/releases/latest) 下载对应平台的预编译安装包，官方发布包均附带 `SHA256SUMS` 校验文件：
 
-| 平台                                  | 压缩包文件名                          | 内容包含与运行要求                                                                                                                   |
-| ------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| **Windows (x64)**                     | `dowse-<version>-windows-x86_64.zip`  | 包含 `dowse.exe`（GUI 主程序）与 `dowse.com`（CLI 控制台入口）。解压至拥有写权限的目录即可。                                         |
-| **macOS 11+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | 通用二进制格式 `dowse.app`。解压后直接拖入 `/Applications` 应用程序目录。                                                            |
-| **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | 单一二进制程序，兼具 GUI 与 CLI 功能。需要 glibc 2.35+（Ubuntu 22.04+、Debian 12+、Fedora 36+）、X11 或 Wayland 及 Vulkan 图形驱动。 |
-
-以上为 GPUI 版。实验性的 nsh 版在文件名以 `-nsh` 结尾的压缩包中，运行要求不同，详见 [nsh 版](nsh-edition.md)。
+| 平台                                  | 压缩包文件名                          | 内容包含与运行要求                                                                           |
+| ------------------------------------- | ------------------------------------- | -------------------------------------------------------------------------------------------- |
+| **Windows (x64)**                     | `dowse-<version>-windows-x86_64.zip`  | 包含 `dowse.exe`（GUI 主程序）与 `dowse.com`（CLI 控制台入口）。解压至拥有写权限的目录即可。 |
+| **macOS 14+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | 通用二进制格式 `dowse.app`。解压后直接拖入 `/Applications` 应用程序目录。                    |
+| **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | 单一二进制程序，兼具 GUI 与 CLI 功能。需要 glibc 2.39+ 与 GTK 4.14+（如 Ubuntu 24.04+）。    |
 
 ---
 
@@ -47,10 +45,10 @@
 
 ### Linux 依赖项
 
-GPUI 底层依赖 Vulkan 及基础窗口渲染库（nsh 版需要的则是 [GTK 4](nsh-edition.md#运行要求)）：
+窗口由 GTK 4 绘制，桌面环境没有自带时需要安装：
 
-- **Ubuntu/Debian**：`sudo apt install libvulkan1 libasound2 libfontconfig1`
-- **Fedora**：`sudo dnf install vulkan-loader alsa-lib fontconfig`
+- **Ubuntu/Debian**：`sudo apt install libgtk-4-1`
+- **Fedora**：`sudo dnf install gtk4`
 
 ---
 
@@ -87,7 +85,7 @@ sudo install -m 755 dowse /usr/local/bin/dowse
 dowse 在运行期间每日会自动向 GitHub 查询一次最新发布版本：
 
 - **更新提示**：检测到新版本时，应用状态栏右侧会显示更新横幅，展示新版本号及更新日志（Release Notes）。
-- **校验与就地替换**：点击 **Install** 会自动下载当前平台、同一版本类型（GPUI 或 nsh）的安装包，核对官方发布的 `SHA256SUMS` 校验和，并在验证新程序可正常运行后执行就地原子替换。
+- **校验与就地替换**：点击 **Install** 会自动下载当前平台的安装包，核对官方发布的 `SHA256SUMS` 校验和，并在验证新程序可正常运行后执行就地原子替换。
 - **平滑重启**：点击 **Restart Now** 可立即启动新版本，并自动恢复之前打开的所有窗口与搜索标签页。
 
 ### 更新配置项
@@ -114,15 +112,14 @@ dowse 在运行期间每日会自动向 GitHub 查询一次最新发布版本：
 
 ### 目录结构一览
 
-| 文件 / 文件夹         | 存储内容说明                                                                                                      |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `library.json`        | 所有已注册仓库清单、各自分配的标签及单库配置。                                                                    |
-| `settings.json`       | 全局持久化设置（通过 `dowse settings` 读取与修改）。                                                              |
-| `session.json`        | 窗口坐标、已打开的工作区、活跃标签页与滚动偏移量，用于会话自动恢复。                                              |
-| `update.json`         | 最近一次更新检测结果缓存及已跳过的版本号记录。                                                                    |
-| `nsh-invitation.json` | GPUI 版是否已邀请试用 nsh 版，以及你是否选择不再提醒。                                                            |
-| `workspaces/`         | 默认存放 `.dowse-workspace` 工作区文件的目录。                                                                    |
-| `logs/dowse.log`      | 应用活动日志。超过 5 MB 自动轮转并备份为 `dowse.old.log`。设置环境变量 `DOWSE_LOG=debug` 可开启更详尽的诊断追踪。 |
+| 文件 / 文件夹    | 存储内容说明                                                                                                      |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `library.json`   | 所有已注册仓库清单、各自分配的标签及单库配置。                                                                    |
+| `settings.json`  | 全局持久化设置（通过 `dowse settings` 读取与修改）。                                                              |
+| `session.json`   | 窗口坐标、已打开的工作区、活跃标签页与滚动偏移量，用于会话自动恢复。                                              |
+| `update.json`    | 最近一次更新检测结果缓存及已跳过的版本号记录。                                                                    |
+| `workspaces/`    | 默认存放 `.dowse-workspace` 工作区文件的目录。                                                                    |
+| `logs/dowse.log` | 应用活动日志。超过 5 MB 自动轮转并备份为 `dowse.old.log`。设置环境变量 `DOWSE_LOG=debug` 可开启更详尽的诊断追踪。 |
 
 若需要隔离测试环境或制作免安装绿色便携版，可配置环境变量 `DOWSE_CONFIG_DIR`：
 
@@ -138,7 +135,8 @@ export DOWSE_CONFIG_DIR="/path/to/custom/dowse-config"
 
 ### 环境要求
 
-- 较新的稳定版 Rust 工具链（支持 Rust 2024 Edition）。仓库中的 `mise.toml` 锁定为 `latest`。
+- `mise.toml` 中固定的 Rust 工具链，可用 [mise](https://mise.jdx.dev) 执行 `mise install` 安装。
+- 在 Linux 上还需要 GTK 4 的开发文件：Ubuntu 和 Debian 为 `libgtk-4-dev`，Fedora 为 `gtk4-devel`。
 
 ### 编译步骤
 
@@ -160,18 +158,8 @@ cargo build --release
   Copy-Item target\release\dowse-cli.exe target\release\dowse.com
   ```
 
-### 编译 nsh 版
-
-nsh 版是一个独立的 crate，需要 Rust 1.97 或更高版本；在 Linux 上还需要 GTK 4 的开发文件（Ubuntu 和 Debian 为 `libgtk-4-dev`，Fedora 为 `gtk4-devel`）：
-
-```bash
-cargo build --release -p dowse-nsh
-```
-
-编译得到的程序是 `target/release/dowse-nsh`。在 Windows 上，需要将它命名为 `dowse.exe`，并把 `dowse-cli.exe` 以 `dowse.com` 为名放在旁边。
-
 ### 直接运行
 
 ```bash
-cargo run --release -- path/to/repo path/to/folder-of-repos
+cargo run --release -p dowse -- path/to/repo path/to/folder-of-repos
 ```

@@ -17,9 +17,7 @@ Search code across many repositories at once, from a desktop app or the command
 line, in the spirit of [grep.app](https://grep.app) and GitHub code search, but over
 the clones on your own disk: the mirrors you keep on `main` and the working copies
 you develop in. [tgrep](https://github.com/microsoft/tgrep)'s trigram index is the
-engine and [GPUI](https://github.com/zed-industries/zed) (through
-[GPUI Kit](https://gpui-kit.com)) the UI; until 26 March 2027 there is also an
-experimental edition [drawn by nsh](docs/nsh-edition.md).
+engine, and [nsh](https://nsh.dev) draws the UI with the platform's own views.
 
 ![dowse searching 12 public repositories as the query is typed, narrowing to Rust with a facet, then showing the results as a table](docs/images/dowse-search.gif)
 
@@ -39,11 +37,11 @@ facet narrows them to Rust, and the table lays them out one row per line.
 - **Results as snippets or structured tables.** Regex capture groups automatically
   become table columns, exportable to CSV, TSV, Markdown, or JSON. An integrated
   preview pane beside the results renders the entire file instantly.
-  [More in Results](docs/app.md#results)
+  [More in Results](docs/app.md#results-snippets-and-table-view)
 - **Mirrors that keep themselves current.** Batch-clone an owner's GitHub
   repositories via `gh`, schedule background pulls, and fast-forward cleanly only
   when it is safe without touching working changes.
-  [More in Cloning & Syncing](docs/app.md#clone-from-github)
+  [More in Cloning & Syncing](docs/app.md#cloning-from-github)
 - **Indexes that stay fresh.** Trigram indexes are shared with the `tgrep` CLI,
   updated incrementally on file change, and kept up to the second with a background
   file watcher. [More in Indexes](docs/indexes.md)
@@ -52,7 +50,7 @@ facet narrows them to Rust, and the table lays them out one row per line.
   coding agents (`claude`, `copilot`, `cursor`, etc.).
   [More in CLI](docs/cli.md) & [Agent Guide](docs/agent-guide.md)
 - **Self-updating.** Checks and installs new GitHub releases automatically, verified
-  against published SHA-256 checksums. [More in Install](docs/install.md#updates)
+  against published SHA-256 checksums. [More in Install](docs/install.md#automatic-and-manual-updates)
 
 ## Quick start
 
@@ -93,12 +91,8 @@ Download the pre-built archive for your platform from the
 | Platform                              | Archive                               | Details                                                                                                                 |
 | ------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | **Windows (x64)**                     | `dowse-<version>-windows-x86_64.zip`  | Contains `dowse.exe` (GUI app) and `dowse.com` (CLI client). Unzip to a directory on your `PATH`.                       |
-| **macOS 11+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | Contains universal `dowse.app`. Move to `/Applications`. Link `/Applications/dowse.app/Contents/MacOS/dowse` to `PATH`. |
-| **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | Single binary for both GUI and CLI. Requires glibc 2.35+ (Ubuntu 22.04+, Debian 12+, Fedora 36+) and Vulkan drivers.    |
-
-Each release also has the experimental **nsh edition**, in archives ending in `-nsh`:
-the same app drawn with the platform's own views, which replaces the GPUI edition if
-it proves itself. See [The nsh Edition](docs/nsh-edition.md).
+| **macOS 14+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | Contains universal `dowse.app`. Move to `/Applications`. Link `/Applications/dowse.app/Contents/MacOS/dowse` to `PATH`. |
+| **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | Single binary for both GUI and CLI. Requires glibc 2.39+ and GTK 4.14+ (such as Ubuntu 24.04+).                         |
 
 The builds are not signed with a commercial certificate, so operating systems show
 a security prompt on first launch. See [Install and update](docs/install.md) for
@@ -112,7 +106,6 @@ Browse the complete documentation library in the [Documentation Hub](docs/README
 | ---------------------------------------------- | --------------------------------------------------------------------- |
 | [Documentation Hub](docs/README.md)            | Central table of contents, topic roadmap, and keyboard shortcuts      |
 | [Install & Update](docs/install.md)            | System requirements, installation, updates, and building from source  |
-| [The nsh Edition](docs/nsh-edition.md)         | The experimental edition: requirements, switching, and how it ends    |
 | [Desktop App](docs/app.md)                     | Workspaces, repository management, tabs, table exports, and shortcuts |
 | [Searching](docs/search.md)                    | Query syntax, boolean operators, path filters, and matching pipeline  |
 | [Indexes](docs/indexes.md)                     | Trigram index internals, storage locations, and incremental updates   |

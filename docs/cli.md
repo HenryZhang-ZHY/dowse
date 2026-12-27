@@ -67,10 +67,10 @@ local domain socket (Unix) or named pipe (Windows):
 
 ### Index Administration
 
-| Command                                                                | Description                                                                                                                                                                                                                                      |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dowse index [--wait] [--full]`                                        | Brings indexes in scope up to date incrementally, reading only modified files. Pass `--full` to rebuild from scratch.                                                                                                                            |
-| `dowse repos index-location <repo>... [--repo\|--external\|--default]` | Shows or changes index storage locations ([in-repo `.tgrep` vs centralized external](indexes.md#or-kept-out-of-the-way)), moving index files on the fly. Pass `-q` to print the raw folder path for direct use with `tgrep search --index-path`. |
+| Command                                                                | Description                                                                                                                                                                                                                                       |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dowse index [--wait] [--full]`                                        | Brings indexes in scope up to date incrementally, reading only modified files. Pass `--full` to rebuild from scratch.                                                                                                                             |
+| `dowse repos index-location <repo>... [--repo\|--external\|--default]` | Shows or changes index storage locations ([in-repo `.tgrep` vs centralized external](indexes.md#index-storage-locations)), moving index files on the fly. Pass `-q` to print the raw folder path for direct use with `tgrep search --index-path`. |
 
 ### Tasks and Settings
 

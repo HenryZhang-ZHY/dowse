@@ -13,7 +13,7 @@
 
 </div>
 
-面向多代码仓库的高性能本地代码搜索工具，兼具桌面 GUI 与命令行两种形态。它带来媲美 [grep.app](https://grep.app) 和 GitHub 代码搜索的极速体验，且完全运行于本地磁盘：无论是常驻 `main` 分支的团队镜像，还是日常开发中的本地工作副本均可即时检索。dowse 底层采用基于 [tgrep](https://github.com/microsoft/tgrep) 的 Trigram 倒排索引作为核心检索引擎，并基于 [GPUI](https://github.com/zed-industries/zed)（[GPUI Kit](https://gpui-kit.com)）打造了 GPU 硬件加速的高响应度桌面界面；2027 年 3 月 26 日之前，还同时提供[基于 nsh 的实验版](docs/zh-CN/nsh-edition.md)。
+面向多代码仓库的高性能本地代码搜索工具，兼具桌面 GUI 与命令行两种形态。它带来媲美 [grep.app](https://grep.app) 和 GitHub 代码搜索的极速体验，且完全运行于本地磁盘：无论是常驻 `main` 分支的团队镜像，还是日常开发中的本地工作副本均可即时检索。dowse 底层采用基于 [tgrep](https://github.com/microsoft/tgrep) 的 Trigram 倒排索引作为核心检索引擎，并由 [nsh](https://nsh.dev) 使用各平台的原生视图绘制桌面界面。
 
 ![dowse 在键入查询时实时检索 12 个公开仓库，通过 Facet 筛选收窄到 Rust，并将结果以表格形式展示](docs/images/dowse-search.gif)
 
@@ -62,10 +62,8 @@ dowse guide
 | 平台                                  | 压缩包                                | 说明                                                                                                                            |
 | ------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | **Windows (x64)**                     | `dowse-<version>-windows-x86_64.zip`  | 包含 `dowse.exe`（GUI 主程序）与 `dowse.com`（CLI 控制台入口）。解压至任意目录并添加至环境变量 `PATH`。                         |
-| **macOS 11+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | 通用架构 `dowse.app`。解压后拖入 `/Applications`。终端使用可将 `/Applications/dowse.app/Contents/MacOS/dowse` 软链接至 `PATH`。 |
-| **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | 单一二进制文件，兼具 GUI 与 CLI 功能。需要 glibc 2.35+（Ubuntu 22.04+、Debian 12+、Fedora 36+）及 Vulkan 图形驱动支持。         |
-
-每个版本还会同时发布实验性的 **nsh 版**，压缩包文件名以 `-nsh` 结尾：功能相同，但使用各平台的原生视图绘制；如果实验成功，它将取代 GPUI 版。详见 [nsh 版](docs/zh-CN/nsh-edition.md)。
+| **macOS 14+** (Apple Silicon / Intel) | `dowse-<version>-macos-universal.zip` | 通用架构 `dowse.app`。解压后拖入 `/Applications`。终端使用可将 `/Applications/dowse.app/Contents/MacOS/dowse` 软链接至 `PATH`。 |
+| **Linux** (x64 / arm64)               | `dowse-<version>-linux-<arch>.tar.gz` | 单一二进制文件，兼具 GUI 与 CLI 功能。需要 glibc 2.39+ 与 GTK 4.14+（如 Ubuntu 24.04+）。                                       |
 
 由于开源构建未购买商业代码签名证书，初次运行时操作系统可能会弹出安全警告。详细的系统放行说明、环境变量配置及源码编译步骤，请参阅 [安装与更新指南](docs/zh-CN/install.md)。
 
@@ -77,7 +75,6 @@ dowse guide
 | -------------------------------------------------- | ------------------------------------------------------- |
 | [文档中心](docs/zh-CN/README.md)                   | 全局文档目录索引、学习路线与高频快捷键速查              |
 | [安装与更新](docs/zh-CN/install.md)                | 运行环境要求、下载安装、后台自动更新与源码编译指南      |
-| [nsh 版](docs/zh-CN/nsh-edition.md)                | 实验版的运行要求、切换方法与实验安排                    |
 | [桌面应用](docs/zh-CN/app.md)                      | 工作区概念、仓库管理、多标签页、表格导出与快捷键        |
 | [搜索语法](docs/zh-CN/search.md)                   | GitHub 兼容语法规则、路径漏斗过滤器与内部执行流水线     |
 | [索引机制](docs/zh-CN/indexes.md)                  | Trigram 索引原理、索引存放位置与增量更新机制            |

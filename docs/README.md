@@ -4,7 +4,7 @@
 
 Welcome to the **dowse** documentation. dowse is a high-performance multi-repository
 code search engine combining GitHub code search syntax with instant local Trigram
-indexes and a GPU-accelerated desktop application.
+indexes and a native desktop application.
 
 Whether you are navigating millions of lines of code as an engineer, automating
 workspace indexing for a team, or integrating search into an AI coding agent,
@@ -20,11 +20,6 @@ these guides will help you get the most out of dowse.
   Download pre-built packages for Windows, macOS, and Linux. Covers first-start
   permissions, environment paths (`PATH`), automatic daily updates, configuration
   directory layouts, and building from source with Cargo.
-
-- **[The nsh Edition](nsh-edition.md)**  
-  The experimental edition drawn with the platform's own views, released beside the
-  GPUI edition until 26 March 2027: requirements, switching, and what decides whether
-  it replaces GPUI.
 
 - **[The Desktop App](app.md)**  
   The complete guide to the interface. Learn how workspaces organize windows,
@@ -68,22 +63,22 @@ these guides will help you get the most out of dowse.
 ### Architecture and Contributing
 
 - **[Development](development.md)**  
-  Overview of the Rust codebase layout (`src/engine`, `src/ui`, `crates/dowse-nsh`, `src/cli`, `src/ipc`,
-  `src/diagnostics`). Details unit and integration test strategies, benchmarking with
-  `examples/bench.rs`, and the GitHub Actions release workflow.
+  Overview of the Rust codebase layout (`dowse`, `dowse-native`, `dowse-core`,
+  `dowse-cli`). Details unit and integration test strategies, benchmarking with
+  the `bench` example, and the GitHub Actions workflows.
 
 ---
 
 ## Frequent Workflows
 
-| What you want to do                                | Where to look                                    | Quick solution                                                       |
-| -------------------------------------------------- | ------------------------------------------------ | -------------------------------------------------------------------- |
-| Search code across 50 team repositories            | [The Desktop App](app.md#workspaces-and-windows) | Drop the parent folder on the window or run `dowse ~/src/team/*`     |
-| Extract structured data (e.g. versions, endpoints) | [The Desktop App](app.md#results)                | Use regex with capture groups, press `Alt+T`, and export as CSV/JSON |
-| Keep local GitHub mirrors synced on schedule       | [The Desktop App](app.md#clone-from-github)      | Set a pull interval (`1h`) on cloned repositories via GUI or CLI     |
-| Keep git working copies clean of `.tgrep` folders  | [Indexes](indexes.md#or-kept-out-of-the-way)     | `dowse settings set index.location external`                         |
-| Pipe search results into an AI agent or script     | [CLI](cli.md#output-for-people-and-agents)       | `dowse search --json 'query'` or `dowse search -l 'query'`           |
-| Run an ad-hoc query against a specific repo        | [Searching](search.md)                           | `dowse search --here 'pattern'` or `repo:name pattern`               |
+| What you want to do                                | Where to look                                             | Quick solution                                                       |
+| -------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------- |
+| Search code across 50 team repositories            | [The Desktop App](app.md#workspaces-and-windows)          | Drop the parent folder on the window or run `dowse ~/src/team/*`     |
+| Extract structured data (e.g. versions, endpoints) | [The Desktop App](app.md#results-snippets-and-table-view) | Use regex with capture groups, press `Alt+T`, and export as CSV/JSON |
+| Keep local GitHub mirrors synced on schedule       | [The Desktop App](app.md#cloning-from-github)             | Set a pull interval (`1h`) on cloned repositories via GUI or CLI     |
+| Keep git working copies clean of `.tgrep` folders  | [Indexes](indexes.md#index-storage-locations)             | `dowse settings set index.location external`                         |
+| Pipe search results into an AI agent or script     | [CLI](cli.md#output-for-people-and-coding-agents)         | `dowse search --json 'query'` or `dowse search -l 'query'`           |
+| Run an ad-hoc query against a specific repo        | [Searching](search.md)                                    | `dowse search --here 'pattern'` or `repo:name pattern`               |
 
 ---
 

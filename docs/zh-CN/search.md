@@ -16,16 +16,16 @@ dowse 在你输入的同时实时执行搜索。查询语法遵循 GitHub 代码
 
 ## 查询语法规则
 
-| 语法形态              | 行为说明                                             | 示例                        |
-| --------------------- | ---------------------------------------------------- | --------------------------- |
-| `term1 term2`         | 检索同时包含两个词项的文件（词项间隐式为 `AND` 关系）。 | `parse config`              |
-| `term1 AND term2`     | 显式 `AND` 逻辑，结合优先级高于 `OR`。                 | `parse AND config`          |
-| `term1 OR term2`      | 检索包含任意一个词项的文件。                         | `sqlite OR postgres`        |
-| `NOT term` 或 `!term` | 排除包含该词项的文件。                               | `NOT test`、`!mock`         |
-| `NOT (a OR b)`        | 支持使用圆括号组合布尔逻辑。                         | `config NOT (test OR mock)` |
+| 语法形态              | 行为说明                                                   | 示例                        |
+| --------------------- | ---------------------------------------------------------- | --------------------------- |
+| `term1 term2`         | 检索同时包含两个词项的文件（词项间隐式为 `AND` 关系）。    | `parse config`              |
+| `term1 AND term2`     | 显式 `AND` 逻辑，结合优先级高于 `OR`。                     | `parse AND config`          |
+| `term1 OR term2`      | 检索包含任意一个词项的文件。                               | `sqlite OR postgres`        |
+| `NOT term` 或 `!term` | 排除包含该词项的文件。                                     | `NOT test`、`!mock`         |
+| `NOT (a OR b)`        | 支持使用圆括号组合布尔逻辑。                               | `config NOT (test OR mock)` |
 | `"exact phrase"`      | 精确短语匹配；内部双引号与反斜杠需使用 `\"` 与 `\\` 转义。 | `"fn main() {"`             |
-| `/pattern/`           | 逐行匹配正则表达式。                                 | `/fn \w+_test/`             |
-| `content:term`        | 强制将符合限定符格式的文本作为普通正文进行匹配。     | `content:path:foo`          |
+| `/pattern/`           | 逐行匹配正则表达式。                                       | `/fn \w+_test/`             |
+| `content:term`        | 强制将符合限定符格式的文本作为普通正文进行匹配。           | `content:path:foo`          |
 
 > [!NOTE]
 > 查询中的正向匹配词会被编译为一个组合正则表达式，用于在展示阶段高亮匹配的代码行。如果一个查询仅由限定符组成（如 `path:*.proto`），dowse 将直接列出所有符合条件的文件，完全无需从磁盘读取文件内容。
@@ -36,16 +36,16 @@ dowse 在你输入的同时实时执行搜索。查询语法遵循 GitHub 代码
 
 限定符在进入文件正文匹配之前，先对候选文件集合进行快速过滤。包含空格的值可以使用引号包裹（如 `language:"Visual Basic"`），亦可使用正则表达式（如 `path:/src\/(api|web)\//`）。
 
-| 限定符                               | 功能说明                                                  | 示例                                          |
-| ------------------------------------ | --------------------------------------------------------- | --------------------------------------------- |
+| 限定符                               | 功能说明                                                         | 示例                                          |
+| ------------------------------------ | ---------------------------------------------------------------- | --------------------------------------------- |
 | `path:<glob\|text>`                  | 匹配相对文件路径；若模式中包含 `/`，则默认从仓库根目录开始锚定。 | `path:src/*.rs`、`path:engine`、`path:tests/` |
-| `-path:<glob\|text>`                 | 排除路径符合该模式的文件。                                | `-path:tests`、`-path:vendor/`                |
-| `language:<lang>` 或 `lang:<lang>`   | 按编程语言名称、常用别名或文件扩展名筛选。                | `language:rust`、`lang:ts`、`lang:python`     |
-| `-language:<lang>` 或 `-lang:<lang>` | 排除指定编程语言的文件。                                  | `-lang:md`、`-lang:json`                      |
-| `repo:<name>`                        | 将搜索限定在名称包含指定子串的仓库中。                    | `repo:api`、`repo:frontend`                   |
-| `-repo:<name>`                       | 排除匹配的仓库。                                          | `-repo:legacy`                                |
-| `branch:<name>`                      | 将搜索限定在当前检出分支匹配的仓库中。                    | `branch:main`、`branch:v2`                    |
-| `tag:<tag>`                          | 将搜索限定在带有指定标签的仓库中。                        | `tag:mirror`、`tag:owner:alice`               |
+| `-path:<glob\|text>`                 | 排除路径符合该模式的文件。                                       | `-path:tests`、`-path:vendor/`                |
+| `language:<lang>` 或 `lang:<lang>`   | 按编程语言名称、常用别名或文件扩展名筛选。                       | `language:rust`、`lang:ts`、`lang:python`     |
+| `-language:<lang>` 或 `-lang:<lang>` | 排除指定编程语言的文件。                                         | `-lang:md`、`-lang:json`                      |
+| `repo:<name>`                        | 将搜索限定在名称包含指定子串的仓库中。                           | `repo:api`、`repo:frontend`                   |
+| `-repo:<name>`                       | 排除匹配的仓库。                                                 | `-repo:legacy`                                |
+| `branch:<name>`                      | 将搜索限定在当前检出分支匹配的仓库中。                           | `branch:main`、`branch:v2`                    |
+| `tag:<tag>`                          | 将搜索限定在带有指定标签的仓库中。                               | `tag:mirror`、`tag:owner:alice`               |
 
 ---
 

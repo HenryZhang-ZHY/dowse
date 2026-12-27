@@ -8,14 +8,11 @@ and release engineering workflows for the dowse codebase.
 - [Getting Started](#getting-started)
 - [Architecture Overview](#architecture-overview)
 - [Codebase Layout](#codebase-layout)
-  - [Search Engine (src/engine)](#search-engine-srcengine)
-  - [Shared by Both Editions (src/app)](#shared-by-both-editions-srcapp)
-  - [Graphical Interface, GPUI (src/ui)](#graphical-interface-gpui-srcui)
-  - [Graphical Interface, nsh (crates/dowse-nsh)](#graphical-interface-nsh-cratesdowse-nsh)
-  - [Command-Line Interface (src/cli)](#command-line-interface-srccli)
-  - [Inter-Process Communication (src/ipc)](#inter-process-communication-srcipc)
-  - [Diagnostics and Metrics (src/diagnostics)](#diagnostics-and-metrics-srcdiagnostics)
-  - [Platform Integration and Utilities](#platform-integration-and-utilities)
+  - [Core Library (crates/dowse-core)](#core-library-cratesdowse-core)
+  - [State and Views (crates/dowse-native)](#state-and-views-cratesdowse-native)
+  - [The App and Its Pages (crates/dowse)](#the-app-and-its-pages-cratesdowse)
+  - [The Windows Console Program (crates/dowse-cli)](#the-windows-console-program-cratesdowse-cli)
+  - [Packaging](#packaging)
 - [Testing Strategy](#testing-strategy)
 - [Benchmarking](#benchmarking)
 - [Release Workflow](#release-workflow)
@@ -24,50 +21,57 @@ and release engineering workflows for the dowse codebase.
 
 ## Getting Started
 
-Building dowse requires a recent stable Rust toolchain (Rust 2024 edition support,
-pinned to `latest` in `mise.toml`). See [Install and Update](install.md#building-from-source)
-for platform-specific prerequisites.
+The tools and their exact versions are in `mise.toml`, for CI too. Install them with
+[mise](https://mise.jdx.dev), and see [Install and Update](install.md#building-from-source)
+for what each platform needs besides.
 
 ```bash
-# Build in release mode
-cargo build --release
+mise install
 
 # Run locally against target repositories
-cargo run --release -- path/to/repo path/to/folder-of-repos
+cargo run --release -p dowse -- path/to/repo path/to/folder-of-repos
 
-# Run the nsh edition
-cargo run --release -p dowse-nsh -- path/to/repo
+# What CI checks
+mise run fmt:check
+mise run lint
+mise run check:pages
+mise run test
 ```
 
 ---
 
 ## Architecture Overview
 
-dowse is designed around a decoupled, headless core engine and a hardware-accelerated
-presentation layer:
+dowse is a Cargo workspace whose crates depend one way: the app on its state and views,
+those on the core.
 
-- **Zero UI Dependency in Engine**: `src/engine/` is completely decoupled from either UI.
-  It can be compiled, tested, and utilized as a standalone library: everything but
-  `src/ui/` builds with `--no-default-features`.
-- **Two Editions, One Library**: During [the nsh experiment](nsh-edition.md) the GPUI UI
-  is the `gpui` feature of the `dowse` crate (on by default), and the nsh UI is the crate
-  `dowse-nsh`, which uses `dowse` without that feature. Neither UI knows the other. A
-  feature of the app is added to both; what does not depend on the toolkit belongs in
-  `src/app/` or `src/engine/`.
+```
+dowse ──▶ dowse-native ──▶ dowse-core ◀── dowse-cli
+pages     state, views     engine, CLI    dowse.com on Windows
+```
+
+- **No UI in the Core**: `dowse-core` knows nothing of windows. It is compiled, tested and
+  used on its own.
+- **Pages Follow the State**: The UI is drawn by [nsh](https://nsh.dev) with the platform's
+  own views, in two languages. Pages are TSX, which is how nsh apps are written; the state,
+  and what is drawn for every line of a result, is Rust. Pages follow the state and ask it
+  for changes; the state knows no page.
 - **Single-Instance IPC**: A single application process serves both the desktop GUI
   and subsequent terminal CLI commands over a high-throughput local socket.
 - **Rayon Parallelism**: File candidate verification and line matching run across a
   Rayon work-stealing thread pool, ensuring maximum multi-core CPU saturation.
-- **Hardware Acceleration**: The GPUI edition runs on Zed's GPUI framework, rendering text
-  and layout directly on the GPU with sub-millisecond frame times.
 
 ---
 
 ## Codebase Layout
 
-### Search Engine (`src/engine/`)
+### Core Library (`crates/dowse-core/`)
 
-The core search engine library manages querying, indexing, git synchronization, and persistence:
+What dowse does without its windows.
+
+#### Search Engine (`src/engine/`)
+
+Querying, indexing, git synchronization, and persistence:
 
 - **Syntax & Querying**:
   - `syntax.rs`: Parses the GitHub-compatible query string into an abstract expression tree.
@@ -96,115 +100,96 @@ The core search engine library manages querying, indexing, git synchronization, 
   - `release.rs`: Parses GitHub release manifests and assets.
   - `client.rs`: Queries the GitHub release API.
   - `state.rs`: Manages update notification state and version skip preferences (`update.json`).
-  - `invitation.rs`: Whether the GPUI edition still invites to the nsh edition (`nsh-invitation.json`).
   - `install.rs`: Downloads release archives, verifies SHA-256 checksums, and performs atomic binary swaps.
 
----
+#### Desktop Integration (`src/app/`)
 
-### Shared by Both Editions (`src/app/`)
-
-What the desktop app does whichever toolkit draws it:
+What the desktop app needs besides the engine, without depending on the UI:
 
 - `editor.rs`: External editor detection and URI scheme execution (`code -g {file}:{line}`).
 - `format.rs`: Wording of counts, sizes, durations and times.
 - `fuzzy.rs`: Fuzzy substring matcher powering the command palette.
 - `shell.rs`: Windows Explorer context menu registry integration.
 
----
-
-### Graphical Interface, GPUI (`src/ui/`)
-
-The GPUI desktop interface implemented using [GPUI Kit](https://gpui-kit.com):
-
-- `windows.rs`: Manages application windows, positions, and multi-window restoration.
-- `hub.rs`: Central coordinator shared across windows; holds repository handles, file watchers, and index queues.
-- `app.rs`: Window-level search controller and keyboard dispatch.
-- `tabs.rs`: Search tabs container; maintains independent query state per tab.
-- `history.rs`: Browser-style navigation history (back/forward) with state snapshots.
-- `render.rs`: Renders the primary search page, query input bar, and scope selectors.
-- `table.rs`: Virtualized data table view, header sorting, column resizing, and export actions.
-- `preview.rs`: Monaco-style read-only file preview pane with occurrence stepping (`F4`).
-- `repos_page.rs` & `manager.rs`: Repository management dashboard and batch operation controllers.
-- `tasks.rs`: Tasks monitoring pane displaying background clone/pull progress.
-- `palette.rs`: Global command palette with fuzzy filtering.
-- `highlight.rs`: Tree-sitter syntax highlighting pipeline.
-- `main_menu.rs`: Native desktop menu bar integration.
-- `updates.rs`: Update notification toasts and installation dialogs.
-- `devtools.rs`: Developer tools window (live logs, metrics, query profiling).
-- `remote.rs`: Bridge routing incoming CLI IPC requests to UI state when applicable.
-
----
-
-### Graphical Interface, nsh (`crates/dowse-nsh/`)
-
-The same interface on [nsh](https://nsh.dev), in two languages. Pages are TSX, which is
-how nsh apps are written; the state, and what is drawn for every line of a result, is Rust.
-They depend one way: pages follow the state and ask it for changes; the state knows no
-page.
-
-- `app/`: The pages, in TSX. `App.tsx` shows the windows the state wants; `search/`,
-  `repositories/`, `dialogs/` and `tools/` hold their pages, `ui/` the look of the
-  controls, over nsh's unstyled ones. `theme.json` has the colours nsh's theme lacks.
-  Pages decide nothing: a text that depends on the state comes from the state.
-- `native/` (the crate `dowse-native`): What the pages stand on.
-  - `src/state/`: What the app knows and does, one module for each of `src/ui/`'s.
-    `commands.rs` is the one table of commands and their keys.
-  - `src/bridge/`: The state as the pages see it: plain values to follow, and requests.
-  - `src/components/`: What has to keep up with thousands of rows or with typing: the
-    snippets, the results table, the preview's text, the GitHub list, the log, and the
-    input boxes.
-  - `src/entity.rs`: Shared state outside any page: entities, their notifications and
-    tasks. The names follow GPUI's, so the state modules stay comparable with `src/ui/`.
-  - `src/system.rs`: The clipboard, file dialogs, other programs and quitting.
-- `build.rs`: Bundles the pages and compiles them into the program, so nothing is
-  installed beside it. Building needs no Node.js.
-- `tests/flows.rs`: What a user does in a window, run through the real pages without a
-  display.
-
-A build also writes the types of nsh and `dowse-native` to `app/.nsh/` (not committed).
-Editors use them, and the type checker does:
-
-```bash
-cargo build -p dowse-nsh
-npx -p typescript tsc -p crates/dowse-nsh/app --noEmit
-```
-
-After changing what `native/` exports, build once before checking the pages.
-
-nsh's crates move together: change their versions in `Cargo.toml` in one step. To retire
-the GPUI edition, delete `src/ui/` and `src/main.rs` with the `gpui` feature; to retire
-the nsh edition, delete the crate.
-
----
-
-### Command-Line Interface (`src/cli/`)
+#### Command-Line Interface (`src/cli/`)
 
 - `args.rs`: Clap command-line argument parsing and subcommand definitions.
 - `client.rs`: Socket client that connects to the running dowse daemon or starts a headless background instance.
 - `output.rs`: Terminal output formatting: text snippets, JSON lines, tables, and stderr summaries.
 - `mod.rs`: CLI command execution dispatch and embedded `GUIDE` export (`dowse guide`).
 
----
-
-### Inter-Process Communication (`src/ipc/`)
+#### Inter-Process Communication (`src/ipc/`)
 
 - `protocol.rs`: Strongly-typed JSON-RPC protocol frames sent between CLI clients and the main process over local domain sockets or named pipes.
 - `mod.rs`: Socket server listener and client connector logic.
 
----
-
-### Diagnostics and Metrics (`src/diagnostics/`)
+#### Diagnostics and Metrics (`src/diagnostics/`)
 
 - `log.rs`: High-performance in-memory ring buffer logger paired with a 5 MB rotating disk file.
 - `metrics.rs`: Performance telemetry (search durations, candidate pruning counts, memory usage).
 
+`src/launch.rs` reads what the app is started with, and hands over to the new version after
+a self-update.
+
 ---
 
-### Platform Integration and Utilities
+### State and Views (`crates/dowse-native/`)
 
-- `src/launch.rs`: Manages binary execution handover and seamless restart after self-updates.
-- `src/bin/dowse-cli.rs`: The Windows console stub compiled as `dowse.com`.
-- `packaging/`: Platform packaging metadata (`Info.plist` for macOS, icons, Windows resource scripts).
+What the pages stand on, exported to them as the module `dowse-native`:
+
+- `src/state/`: What the app knows and does.
+  - `windows.rs`: The windows, their positions, and restoring them.
+  - `hub.rs`: Repositories shared by all windows, their watchers and index queues.
+  - `app.rs`, `tabs.rs`, `history.rs`: A window's search, its tabs, and going back and forward.
+  - `preview.rs`, `table.rs`: The previewed file and the results table.
+  - `manager.rs`, `repos.rs`, `workspace.rs`: The Repositories page and the workspace.
+  - `tasks.rs`, `updates.rs`: Clones and pulls, and updating dowse.
+  - `commands.rs`: The one table of commands and their keys.
+  - `remote.rs`: Answers the command line.
+  - `devtools.rs`: The developer tools.
+- `src/bridge/`: The state as the pages see it: plain values to follow, and requests.
+- `src/components/`: What has to keep up with thousands of rows or with typing: the
+  snippets, the results table, the preview's text, the GitHub list, the log, and the
+  input boxes.
+- `src/entity.rs`: Shared state outside any page: entities, their notifications and tasks.
+  Reading an entity follows all of it. An `effect` that acts on one value has to follow a
+  `computed` of that value, or it acts on every change.
+- `src/system.rs`: The clipboard, file dialogs, other programs and quitting.
+- `assets/icons/`: The icons, from [Lucide](https://lucide.dev).
+
+---
+
+### The App and Its Pages (`crates/dowse/`)
+
+- `app/`: The pages, in TSX. `App.tsx` shows the windows the state wants; `search/`,
+  `repositories/`, `dialogs/` and `tools/` hold their pages, `ui/` the look of the
+  controls, over nsh's unstyled ones. `theme.json` has the colours nsh's theme lacks.
+  Pages decide nothing: a text that depends on the state comes from the state.
+- `src/main.rs`: Starts the app, or runs the command line.
+- `build.rs`: Bundles the pages and compiles them into the program, so nothing is
+  installed beside it. Building needs no Node.js.
+- `tests/flows.rs`: What a user does in a window, run through the real pages without a
+  display.
+
+A build also writes the types of nsh and `dowse-native` to `app/.nsh/` (not committed), for
+editors and the type checker. `mise run check:pages` builds, then checks the pages. `nsh
+check` does not replace it: it knows nothing of `dowse-native`.
+
+nsh's crates move together: change their versions in the root `Cargo.toml` in one step, and
+`nsh` in `mise.toml` with them.
+
+---
+
+### The Windows Console Program (`crates/dowse-cli/`)
+
+Released as `dowse.com` beside `dowse.exe`: Windows terminals do not wait for GUI programs.
+
+---
+
+### Packaging
+
+`packaging/` holds each platform's metadata: `Info.plist` for macOS, icons, and Windows
+resource scripts.
 
 ---
 
@@ -213,21 +198,19 @@ the nsh edition, delete the crate.
 Run the test suite with:
 
 ```bash
-cargo test
-cargo test -p dowse-native -p dowse-nsh
+cargo test --workspace
 ```
 
 - **In-Memory and Isolated Engine Tests**: Engine tests construct temporary repositories
   and real tgrep trigram indexes within isolated temporary directories (`tempfile`),
   verifying complete round-trip search behavior without side effects.
-- **Integration Tests**: Tests in `src/ui/history/tests.rs` and `src/ui/preview/tests.rs`
-  validate navigation and editor components using GPUI's test harness.
-- **nsh Edition Tests**: The state is tested on nsh's engine with a clock the test moves
-  (`dowse-native`), and `tests/flows.rs` drives whole windows headlessly by label and text.
+- **State Tests**: `dowse-native` is tested on nsh's engine, with a clock the test moves.
+- **Flow Tests**: `crates/dowse/tests/flows.rs` drives whole windows headlessly by label
+  and text, with the mouse and the keyboard.
 - **Ignored Live Network Tests**: Two network-dependent tests verify GitHub release
   fetching and package installation against the live GitHub API:
   ```bash
-  cargo test -- --ignored
+  cargo test -p dowse-core -- --ignored
   ```
 
 ---
@@ -237,7 +220,7 @@ cargo test -p dowse-native -p dowse-nsh
 A standalone benchmarking binary measures index build speed and query throughput:
 
 ```bash
-cargo run --release --example bench -- <path/to/repositories> [optional_query_patterns...]
+cargo run --release -p dowse-core --example bench -- <path/to/repositories> [optional_query_patterns...]
 ```
 
 This times full index generation, incremental index scans, and multiple search executions,
@@ -247,22 +230,19 @@ printing detailed candidate filtering rates and matching throughput.
 
 ## Release Workflow
 
-dowse uses automated GitHub Actions workflows to compile, test, package, and publish
-release archives for all target platforms:
+`.github/workflows/ci.yml` checks every push to `master` and every pull request on Windows,
+Linux and macOS. `.github/workflows/release.yml` compiles, packages and publishes a release:
 
-1. Update the version number in `Cargo.toml` and `crates/dowse-nsh/Cargo.toml`; the workflow
-   stops when they differ.
+1. Update the version in the root `Cargo.toml`; every crate takes it from there. The workflow
+   stops when the tag differs.
 2. Commit the change and push a corresponding git tag:
    ```bash
    git tag v1.2.1
    git push origin v1.2.1
    ```
-3. `.github/workflows/release.yml` triggers automatically:
+3. The release workflow starts on the tag:
    - Builds release binaries on Windows (`x86_64`), macOS (`universal` Apple Silicon + Intel),
      and Linux (`x86_64` and `aarch64`).
-   - Builds the nsh edition for the same platforms, in archives ending in `-nsh`. The suffix
-     follows the platform because dowse 1.3 and older install the first archive with
-     `-<platform>.` in its name.
    - Pairs `dowse.exe` and `dowse.com` on Windows.
    - Ad-hoc codesigns `dowse.app` on macOS.
    - Generates release archives and a verified `SHA256SUMS` file.
