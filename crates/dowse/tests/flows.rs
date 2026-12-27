@@ -90,6 +90,9 @@ impl Dowse {
     }
 }
 
+const MAC: bool = cfg!(target_os = "macos");
+const GO_BACK: &str = if MAC { "ctrl+-" } else { "alt+left" };
+const TOGGLE_REGEX: &str = if MAC { "cmd+alt+r" } else { "alt+r" };
 const SEARCH: &str = "label:Search code…  e.g. parse config lang:rust -path:tests";
 
 fn repo(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -240,7 +243,7 @@ fn a_language_facet_narrows_the_results_and_back_widens_them() {
     dowse.press("label:Rust, 1");
     dowse.see("text:/showing 1 file/");
     dowse.see_no("label:Preview src/app.py");
-    dowse.app.press_key("alt+left").unwrap();
+    dowse.app.press_key(GO_BACK).unwrap();
     dowse.see("label:Preview src/app.py");
 }
 
@@ -260,7 +263,7 @@ fn matches_can_be_read_as_a_table() {
 fn a_query_that_is_no_regular_expression_says_so() {
     let repo = two_languages();
     let mut dowse = Dowse::open(&[repo.path()]);
-    dowse.app.press_key("alt+r").unwrap();
+    dowse.app.press_key(TOGGLE_REGEX).unwrap();
     dowse.search("(unclosed");
     dowse.see("Invalid query");
 }
@@ -318,7 +321,7 @@ fn the_menu_shows_the_repositories_page_and_back_leaves_it() {
     dowse.press("text:Repositories");
     dowse.press("text:Manage Repositories");
     dowse.see("role:tab[Workspace · 1]");
-    dowse.app.press_key("alt+left").unwrap();
+    dowse.app.press_key(GO_BACK).unwrap();
     dowse.see("text:/^Searching all 1 repository/");
 }
 
