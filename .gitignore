@@ -1,2 +1,3 @@
 /target
 .tgrep/
+/crates/dowse-nsh/app/.nsh/

@@ -72,4 +72,4 @@ gpui = [
 ]
 
 [workspace]
-members = ["crates/dowse-nsh"]
+members = ["crates/dowse-nsh", "crates/dowse-nsh/native"]

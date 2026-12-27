@@ -14,11 +14,8 @@ use dowse::app::VERSION;
 use dowse::engine::config::ConfigDir;
 use dowse::ipc::{self, Launch};
 use dowse::launch::{self, Command};
-use dowse_nsh::views::{self, App, Start};
-
-/// What the desktop knows the app by, as in packaging/macos/Info.plist. GTK
-/// takes no id without a dot in it.
-const APP_ID: &str = "io.github.henryzhang-zhy.dowse";
+use dowse_native::{Start, prepare};
+use dowse_nsh::APP_ID;
 
 fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
@@ -59,16 +56,18 @@ fn main() -> ExitCode {
         config_root.display()
     );
 
-    views::prepare(Start {
+    prepare(Start {
         config_root,
         command,
         incoming,
     });
+    platform::set_ui_sets(dowse_nsh::ui_sets());
     platform::run_app(
-        platform::AppSource::Rust(platform::Root::of::<App>()),
+        platform::AppSource::Bundle(dowse_nsh::pages()),
         platform::AppOptions {
             title: "dowse".to_owned(),
             app_id: APP_ID.to_owned(),
+            limits: platform::Limits::standalone(),
             ..Default::default()
         },
     )

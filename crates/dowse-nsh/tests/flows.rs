@@ -5,8 +5,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use dowse::launch::Command;
-use dowse_nsh::views::{App, Start, prepare};
-use nsh_engine::{EngineConfig, Environment, Os, Points, Root, Size};
+use dowse_native::{Start, prepare};
+use nsh_engine::{EngineConfig, Environment, Os, Points, Size};
 use nsh_testing::{DialogAnswer, Headless};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -35,7 +35,8 @@ impl Dowse {
         let mut app = Headless::start(EngineConfig {
             viewport: Size::new(Points(1280.), Points(820.)),
             environment,
-            ..EngineConfig::new(Root::of::<App>())
+            ui_sets: dowse_nsh::ui_sets(),
+            ..EngineConfig::new(dowse_nsh::pages())
         })
         .unwrap();
         app.wait_for_within("label:Menu", PATIENCE).unwrap();
@@ -106,6 +107,27 @@ fn a_search_lists_matches_and_a_press_previews_the_file() {
     dowse.see("text:/2 results in 2 files/");
     dowse.press("label:Preview src/main.rs");
     dowse.see("label:Preview");
+}
+
+#[test]
+fn words_change_colour_with_the_theme() {
+    let repo = repo(&[("notes.txt", "a needle in a haystack\n")]);
+    let mut dowse = Dowse::open(&[repo.path()]);
+    dowse.search("needle");
+    dowse.see("text:/1 result in 1 file/");
+    let colour = |dowse: &Dowse| {
+        dowse
+            .app
+            .screen()
+            .span_style("text:Snippets")
+            .unwrap()
+            .color
+    };
+    let before = colour(&dowse);
+    dowse.press("label:More");
+    dowse.press("text:Dark Theme");
+    dowse.see_no("text:Dark Theme");
+    assert_ne!(colour(&dowse), before);
 }
 
 fn two_languages() -> tempfile::TempDir {

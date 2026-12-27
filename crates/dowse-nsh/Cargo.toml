@@ -15,32 +15,35 @@ path = "src/main.rs"
 
 [dependencies]
 dowse = { path = "../..", default-features = false }
-anyhow = "1"
-async-channel = "2"
-dirs = "7"
+dowse-native = { path = "native" }
 log = "0.4"
-regex = "1"
-semver = "1"
-serde_json = "1"
-syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }
-two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 # nsh's crates move together: keep them at one version.
-nsh-core = "=0.11.1"
 nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight"] }
+nsh-core = "=0.11.1"
+nsh-engine = { version = "=0.11.1", default-features = false, features = ["js"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "svg"] }
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["js", "editor", "highlight", "svg"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "svg"] }
+nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["js", "editor", "highlight", "svg"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nsh-platform-linux = { version = "=0.11.1", default-features = false, features = ["editor", "highlight", "svg"] }
+nsh-platform-linux = { version = "=0.11.1", default-features = false, features = ["js", "editor", "highlight", "svg"] }
 
 [dev-dependencies]
-nsh-engine = { version = "=0.11.1", default-features = false }
-nsh-testing = { version = "=0.11.1", default-features = false }
+async-channel = "2"
+nsh-testing = { version = "=0.11.1", default-features = false, features = ["js"] }
 tempfile = "3"
+
+# build.rs bundles the pages in app/ against what dowse-native exports.
+[build-dependencies]
+dowse-native = { path = "native" }
+nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight"] }
+nsh-bundler = { version = "=0.11.1", features = ["bundle"] }
+nsh-core = { version = "=0.11.1", features = ["declarations"] }
+nsh-i18n = "=0.11.1"
+nsh-js = "=0.11.1"
 
 [target."cfg(windows)".build-dependencies]
 embed-resource = "3"

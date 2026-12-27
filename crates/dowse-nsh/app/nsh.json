@@ -1,0 +1,7 @@
+{
+  "name": "dowse",
+  "id": "io.github.henryzhang-zhy.dowse",
+  "version": "0.0.0",
+  "build": 1,
+  "theme": "theme.json"
+}
