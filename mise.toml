@@ -1,12 +1,27 @@
+# Exact versions, so that a build tomorrow is the build of today: CI takes its
+# tools from here too.
 [tools]
-"npm:oxfmt" = "latest"
-nsh = "latest"
-rust = "latest"
+"npm:oxfmt" = "0.83.0"
+"npm:typescript" = "7.1.2"
+nsh = "0.11.1"
+rust = { version = "1.101.0", components = "clippy,rustfmt" }
 
 [tasks."fmt:check"]
-description = "Check Markdown and MDX formatting"
-run = 'oxfmt --check **/*.{md,mdx}'
+description = "Check Rust and Markdown formatting"
+run = ["cargo fmt --all --check", "oxfmt --check **/*.{md,mdx}"]
 
 [tasks.fmt]
-description = "Format Markdown and MDX files"
-run = 'oxfmt --write **/*.{md,mdx}'
+description = "Format Rust and Markdown files"
+run = ["cargo fmt --all", "oxfmt --write **/*.{md,mdx}"]
+
+[tasks.lint]
+description = "Lint the Rust code"
+run = "cargo clippy --workspace --all-targets --locked -- --deny warnings"
+
+[tasks.test]
+description = "Run every test"
+run = "cargo test --workspace --locked"
+
+[tasks."check:pages"]
+description = "Type check the TSX pages against what the build exports to them"
+run = ["cargo build --locked -p dowse", "tsc -p crates/dowse/app --noEmit"]
