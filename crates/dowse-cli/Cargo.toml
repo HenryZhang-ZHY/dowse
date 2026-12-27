@@ -1,0 +1,18 @@
+[package]
+name = "dowse-cli"
+description = "The command line on Windows, where a terminal does not wait for the app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Released as `dowse.com` beside the app's `dowse.exe`: a terminal runs it for
+# `dowse`, and Explorer runs the app.
+
+[dependencies]
+dowse-core.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true

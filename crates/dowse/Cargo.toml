@@ -1,0 +1,43 @@
+[package]
+name = "dowse"
+description.workspace = true
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+dowse-core.workspace = true
+dowse-native.workspace = true
+log.workspace = true
+nsh-base.workspace = true
+nsh-core.workspace = true
+nsh-engine = { workspace = true, features = ["js"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux.workspace = true
+
+[dev-dependencies]
+async-channel.workspace = true
+nsh-testing = { workspace = true, features = ["js"] }
+tempfile.workspace = true
+
+# build.rs bundles the pages in app/ against what dowse-native exports.
+[build-dependencies]
+dowse-native.workspace = true
+nsh-base.workspace = true
+nsh-bundler.workspace = true
+nsh-core = { workspace = true, features = ["declarations"] }
+nsh-i18n.workspace = true
+nsh-js.workspace = true
+
+[target."cfg(windows)".build-dependencies]
+embed-resource.workspace = true

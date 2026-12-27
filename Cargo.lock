@@ -1164,11 +1164,40 @@ checksum = "c2db04e74f0a9a93103b50e90b96024c9b2bdca8bce6a632ec71b88736d3d359"
 name = "dowse"
 version = "1.4.1"
 dependencies = [
+ "async-channel",
+ "dowse-core",
+ "dowse-native",
+ "embed-resource",
+ "log",
+ "nsh-base",
+ "nsh-bundler",
+ "nsh-core",
+ "nsh-engine",
+ "nsh-i18n",
+ "nsh-js",
+ "nsh-platform-linux",
+ "nsh-platform-macos",
+ "nsh-platform-windows",
+ "nsh-testing",
+ "tempfile",
+]
+
+[[package]]
+name = "dowse-cli"
+version = "1.4.1"
+dependencies = [
+ "dowse-core",
+ "embed-resource",
+]
+
+[[package]]
+name = "dowse-core"
+version = "1.4.1"
+dependencies = [
  "anyhow",
  "async-channel",
  "clap",
  "dirs",
- "embed-resource",
  "flate2",
  "globset",
  "interprocess",
@@ -1192,12 +1221,12 @@ dependencies = [
 
 [[package]]
 name = "dowse-native"
-version = "0.0.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "async-channel",
  "dirs",
- "dowse",
+ "dowse-core",
  "log",
  "nsh-base",
  "nsh-core",
@@ -1209,28 +1238,6 @@ dependencies = [
  "syntect",
  "tempfile",
  "two-face",
-]
-
-[[package]]
-name = "dowse-nsh"
-version = "1.4.1"
-dependencies = [
- "async-channel",
- "dowse",
- "dowse-native",
- "embed-resource",
- "log",
- "nsh-base",
- "nsh-bundler",
- "nsh-core",
- "nsh-engine",
- "nsh-i18n",
- "nsh-js",
- "nsh-platform-linux",
- "nsh-platform-macos",
- "nsh-platform-windows",
- "nsh-testing",
- "tempfile",
 ]
 
 [[package]]

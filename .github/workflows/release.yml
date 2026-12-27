@@ -1,8 +1,7 @@
-# Builds both editions of dowse, GPUI and nsh (docs/nsh-edition.md), for
-# Windows, Linux and macOS and publishes the archives as a GitHub release.
-# Pushing a tag `v<version>` (matching Cargo.toml) releases it; running the
-# workflow by hand builds the same archives as workflow artifacts only, to
-# try them before tagging.
+# Builds dowse for Windows, Linux and macOS and publishes the archives as a
+# GitHub release. Pushing a tag `v<version>` (matching Cargo.toml) releases
+# it; running the workflow by hand builds the same archives as workflow
+# artifacts only, to try them before tagging.
 name: Release
 
 on:
@@ -18,8 +17,8 @@ env:
   # Leave the symbol tables out of the binaries (about 18 MB on Linux);
   # Windows keeps them in a .pdb beside the build, which is not shipped.
   CARGO_PROFILE_RELEASE_STRIP: symbols
-  # Tells the build it is a release, which looks for updates on its own;
-  # a build from source does not (see src/ui/updates.rs).
+  # Tells the build it is a release, which looks for updates on its own; a
+  # build from source does not (see crates/dowse-native/src/state/updates.rs).
   DOWSE_RELEASE: "1"
 
 jobs:
@@ -34,11 +33,6 @@ jobs:
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
-          nsh_version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/dowse-nsh/Cargo.toml | head -n1)
-          if [[ "$nsh_version" != "$version" ]]; then
-            echo "::error::crates/dowse-nsh has version $nsh_version, not $version"
-            exit 1
-          fi
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
               echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml's version $version"
@@ -56,8 +50,12 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: rust
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked --bins
+      - run: cargo test --release --locked --workspace
+      - run: cargo build --release --locked -p dowse -p dowse-cli
       - name: Package
         shell: pwsh
         run: |
@@ -66,7 +64,7 @@ jobs:
           Copy-Item target\release\dowse.exe $dir
           # The console program, which terminals run for `dowse` (see docs/install.md).
           Copy-Item target\release\dowse-cli.exe "$dir\dowse.com"
-          Copy-Item README.md, LICENSE $dir
+          Copy-Item README.md, LICENSE, crates\dowse-native\assets\icons\LICENSE-LUCIDE $dir
           Compress-Archive -Path $dir -DestinationPath "$dir.zip"
       - uses: actions/upload-artifact@v7
         with:
@@ -75,104 +73,6 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # 22.04 for an older glibc (2.35), so the binary runs on more distributions.
-          - arch: x86_64
-            runner: ubuntu-22.04
-          - arch: aarch64
-            runner: ubuntu-22.04-arm
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install GPUI's build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libegl-dev libvulkan-dev libfontconfig-dev libfreetype-dev \
-            pkg-config clang
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked --bin dowse
-      - name: Package
-        run: |
-          dir="dowse-${{ needs.version.outputs.name }}-linux-${{ matrix.arch }}"
-          mkdir "$dir"
-          cp target/release/dowse README.md LICENSE "$dir"
-          tar -czf "$dir.tar.gz" "$dir"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: linux-${{ matrix.arch }}
-          path: dowse-*.tar.gz
-          if-no-files-found: error
-
-  macos:
-    needs: version
-    runs-on: macos-latest
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "11.0"
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked --bin dowse --target aarch64-apple-darwin
-      - run: cargo build --release --locked --bin dowse --target x86_64-apple-darwin
-      - name: Package a universal dowse.app
-        run: |
-          dir="dowse-${{ needs.version.outputs.name }}-macos-universal"
-          app="$dir/dowse.app"
-          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-          cp packaging/macos/dowse.icns "$app/Contents/Resources/"
-          lipo -create -output "$app/Contents/MacOS/dowse" \
-            target/aarch64-apple-darwin/release/dowse \
-            target/x86_64-apple-darwin/release/dowse
-          sed "s/@VERSION@/${{ needs.version.outputs.version }}/g" \
-            packaging/macos/Info.plist > "$app/Contents/Info.plist"
-          # Ad-hoc signed: Apple silicon runs nothing unsigned. Not notarized,
-          # so Gatekeeper asks once before the first start (see docs/install.md).
-          codesign --force --deep --sign - "$app"
-          cp README.md LICENSE "$dir"
-          ditto -c -k --keepParent "$dir" "$dir.zip"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-universal
-          path: dowse-*.zip
-          if-no-files-found: error
-
-  # The nsh edition: the same program names in archives of their own. `-nsh`
-  # comes after the platform, so that dowse 1.3 and older, which update from
-  # the first archive with `-<platform>.` in its name, stay with GPUI.
-  nsh-windows:
-    needs: version
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup update stable --no-self-update
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo test --release --locked -p dowse-native -p dowse-nsh
-      - run: cargo build --release --locked -p dowse-nsh
-      # The pages, against the types the build has just written.
-      - run: npx --yes -p typescript@7.0.2 tsc -p crates/dowse-nsh/app --noEmit
-      - run: cargo build --release --locked -p dowse --no-default-features --bin dowse-cli
-      - name: Package
-        shell: pwsh
-        run: |
-          $dir = "dowse-${{ needs.version.outputs.name }}-windows-x86_64-nsh"
-          New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item target\release\dowse-nsh.exe "$dir\dowse.exe"
-          Copy-Item target\release\dowse-cli.exe "$dir\dowse.com"
-          Copy-Item README.md, LICENSE, crates\dowse-nsh\assets\icons\LICENSE-LUCIDE $dir
-          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows-x86_64-nsh
-          path: dowse-*.zip
-          if-no-files-found: error
-
-  nsh-linux:
     needs: version
     strategy:
       fail-fast: false
@@ -190,60 +90,63 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-4-dev pkg-config clang
-      - run: rustup update stable --no-self-update
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: rust
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p dowse-nsh
+      - run: cargo build --release --locked -p dowse
       - name: Package
         run: |
-          dir="dowse-${{ needs.version.outputs.name }}-linux-${{ matrix.arch }}-nsh"
+          dir="dowse-${{ needs.version.outputs.name }}-linux-${{ matrix.arch }}"
           mkdir "$dir"
-          cp target/release/dowse-nsh "$dir/dowse"
-          cp README.md LICENSE crates/dowse-nsh/assets/icons/LICENSE-LUCIDE "$dir"
+          cp target/release/dowse README.md LICENSE crates/dowse-native/assets/icons/LICENSE-LUCIDE "$dir"
           tar -czf "$dir.tar.gz" "$dir"
       - uses: actions/upload-artifact@v7
         with:
-          name: linux-${{ matrix.arch }}-nsh
+          name: linux-${{ matrix.arch }}
           path: dowse-*.tar.gz
           if-no-files-found: error
 
-  nsh-macos:
+  macos:
     needs: version
     runs-on: macos-latest
     env:
-      # The oldest macOS nsh runs on.
+      # The oldest macOS nsh runs on, as packaging/macos/Info.plist says.
       MACOSX_DEPLOYMENT_TARGET: "14.0"
     steps:
       - uses: actions/checkout@v7
-      - run: rustup update stable --no-self-update
+      - uses: jdx/mise-action@v5
+        with:
+          install_args: rust
       - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p dowse-nsh --target aarch64-apple-darwin
-      - run: cargo build --release --locked -p dowse-nsh --target x86_64-apple-darwin
+      - run: cargo build --release --locked -p dowse --target aarch64-apple-darwin
+      - run: cargo build --release --locked -p dowse --target x86_64-apple-darwin
       - name: Package a universal dowse.app
         run: |
-          dir="dowse-${{ needs.version.outputs.name }}-macos-universal-nsh"
+          dir="dowse-${{ needs.version.outputs.name }}-macos-universal"
           app="$dir/dowse.app"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           cp packaging/macos/dowse.icns "$app/Contents/Resources/"
           lipo -create -output "$app/Contents/MacOS/dowse" \
-            target/aarch64-apple-darwin/release/dowse-nsh \
-            target/x86_64-apple-darwin/release/dowse-nsh
-          sed -e "s/@VERSION@/${{ needs.version.outputs.version }}/g" \
-            -e "s|<string>11.0</string>|<string>$MACOSX_DEPLOYMENT_TARGET</string>|" \
+            target/aarch64-apple-darwin/release/dowse \
+            target/x86_64-apple-darwin/release/dowse
+          sed "s/@VERSION@/${{ needs.version.outputs.version }}/g" \
             packaging/macos/Info.plist > "$app/Contents/Info.plist"
-          # Ad-hoc signed and not notarized, as the GPUI edition's.
+          # Ad-hoc signed: Apple silicon runs nothing unsigned. Not notarized,
+          # so Gatekeeper asks once before the first start (see docs/install.md).
           codesign --force --deep --sign - "$app"
-          cp README.md LICENSE crates/dowse-nsh/assets/icons/LICENSE-LUCIDE "$dir"
+          cp README.md LICENSE crates/dowse-native/assets/icons/LICENSE-LUCIDE "$dir"
           ditto -c -k --keepParent "$dir" "$dir.zip"
       - uses: actions/upload-artifact@v7
         with:
-          name: macos-universal-nsh
+          name: macos-universal
           path: dowse-*.zip
           if-no-files-found: error
 
   release:
     if: github.ref_type == 'tag'
-    needs: [version, windows, linux, macos, nsh-windows, nsh-linux, nsh-macos]
+    needs: [version, windows, linux, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write

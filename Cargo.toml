@@ -1,53 +1,58 @@
-[package]
-name = "dowse"
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
 version = "1.4.1"
 edition = "2024"
+rust-version = "1.97"
 description = "Search code across many repositories, from a desktop app or the command line"
 license = "MIT"
 repository = "https://github.com/HenryZhang-ZHY/dowse"
+publish = false
 
-# The command line on Windows, where the app is a GUI program that a
-# terminal does not wait for. Install it as `dowse.com` beside `dowse.exe`:
-# a terminal then runs it for `dowse`, and Explorer runs the app.
-[[bin]]
-name = "dowse-cli"
-path = "src/bin/dowse-cli.rs"
+[workspace.dependencies]
+dowse-core = { path = "crates/dowse-core" }
+dowse-native = { path = "crates/dowse-native" }
 
-[dependencies]
+# nsh's crates move together: keep them at one version.
+nsh-base = { version = "=0.11.1", default-features = false, features = ["editor", "highlight"] }
+nsh-bundler = { version = "=0.11.1", features = ["bundle"] }
+nsh-core = "=0.11.1"
+nsh-engine = { version = "=0.11.1", default-features = false }
+nsh-i18n = "=0.11.1"
+nsh-js = "=0.11.1"
+nsh-platform-linux = { version = "=0.11.1", default-features = false, features = ["js", "editor", "highlight", "svg"] }
+nsh-platform-macos = { version = "=0.11.1", default-features = false, features = ["js", "editor", "highlight", "svg"] }
+nsh-platform-windows = { version = "=0.11.1", default-features = false, features = ["js", "editor", "highlight", "svg"] }
+nsh-testing = { version = "=0.11.1", default-features = false }
+
 anyhow = "1"
+async-channel = "2"
 clap = { version = "4", features = ["derive"] }
-globset = "0.4"
-memchr = "2"
-notify = "8"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-rayon = "1"
-semver = { version = "1", features = ["serde"] }
-sha2 = "0.11"
-tar = "0.4"
-regex = "1"
-ureq = { version = "3", features = ["platform-verifier", "win-system-proxy"] }
-tgrep-core ={ git = "https://github.com/microsoft/tgrep", rev = "69e4fd05674403baf3e482a597cb2d24fbedc581" }
-which = "8"
-zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 dirs = "7"
+embed-resource = "3"
 flate2 = "1"
+globset = "0.4"
 interprocess = "2.4.4"
 log = { version = "0.4", features = ["std"] }
-async-channel = "2"
-
-[dev-dependencies]
+memchr = "2"
+notify = "8"
+rayon = "1"
+regex = "1"
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }
+tar = "0.4"
 tempfile = "3"
-
-[build-dependencies]
-# The Windows programs' icon (see build.rs).
-embed-resource = "3"
+tgrep-core = { git = "https://github.com/microsoft/tgrep", rev = "69e4fd05674403baf3e482a597cb2d24fbedc581" }
+two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+ureq = { version = "3", features = ["platform-verifier", "win-system-proxy"] }
+which = "8"
+winreg = "0.56.0"
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.dev.package."*"]
 opt-level = 2
-
-[target."cfg(windows)".dependencies]
-winreg = "0.56.0"
-
-[workspace]
-members = ["crates/dowse-nsh", "crates/dowse-nsh/native"]
