@@ -1169,7 +1169,7 @@ checksum = "c2db04e74f0a9a93103b50e90b96024c9b2bdca8bce6a632ec71b88736d3d359"
 
 [[package]]
 name = "dowse"
-version = "1.4.1"
+version = "2.0.0"
 dependencies = [
  "async-channel",
  "dowse-core",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "dowse-cli"
-version = "1.4.1"
+version = "2.0.0"
 dependencies = [
  "dowse-core",
  "embed-resource",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "dowse-core"
-version = "1.4.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "dowse-native"
-version = "1.4.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "async-channel",
