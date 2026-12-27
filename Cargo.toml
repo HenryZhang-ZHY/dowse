@@ -34,10 +34,10 @@ dirs = "7"
 embed-resource = "3"
 flate2 = "1"
 globset = "0.4"
-interprocess = "2.4.4"
+interprocess = "2"
 log = { version = "0.4", features = ["std"] }
 memchr = "2"
-notify = "8"
+notify = "9"
 rayon = "1"
 regex = "1"
 semver = { version = "1", features = ["serde"] }
@@ -47,11 +47,11 @@ sha2 = "0.11"
 syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy", "dump-load"] }
 tar = "0.4"
 tempfile = "3"
-tgrep-core = { git = "https://github.com/microsoft/tgrep", rev = "69e4fd05674403baf3e482a597cb2d24fbedc581" }
-two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
+tgrep-core = { git = "https://github.com/microsoft/tgrep", tag = "v1.3.4" }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 ureq = { version = "3", features = ["platform-verifier", "win-system-proxy"] }
 which = "8"
-winreg = "0.56.0"
+winreg = "0.56"
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [profile.dev.package."*"]
