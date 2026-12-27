@@ -8,7 +8,7 @@ license = "MIT"
 publish = false
 
 [dependencies]
-dowse = { path = "../../..", default-features = false }
+dowse = { path = "../../.." }
 anyhow = "1"
 async-channel = "2"
 dirs = "7"

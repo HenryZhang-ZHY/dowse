@@ -306,7 +306,7 @@ fn a_command_runs_from_the_palette() {
         .unwrap();
     dowse.see("text:About dowse");
     dowse.app.press_key("enter").unwrap();
-    dowse.see("text:/nsh edition/");
+    dowse.see("text:/^Version /");
 }
 
 #[test]

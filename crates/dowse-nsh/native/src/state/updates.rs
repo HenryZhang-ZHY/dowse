@@ -20,7 +20,7 @@ use dowse::app::format;
 use dowse::engine::settings::UpdateSettings;
 use dowse::engine::update::client::Client;
 use dowse::engine::update::install::{self, Installation, Progress};
-use dowse::engine::update::release::{Edition, Release, Source, current_version};
+use dowse::engine::update::release::{Release, Source, current_version};
 use dowse::engine::update::state::UpdateState;
 use dowse::launch;
 
@@ -33,9 +33,6 @@ const SCHEDULE_INTERVAL: Duration = Duration::from_secs(60 * 60);
 /// `DOWSE_RELEASE`. Only those look for updates on their own: a build from
 /// source is as new as its source.
 const RELEASED_BUILD: bool = option_env!("DOWSE_RELEASE").is_some();
-
-/// The archives this program updates itself from.
-pub const EDITION: Edition = Edition::Nsh;
 
 /// How installing the newer release goes.
 #[derive(Clone, Debug, PartialEq)]
@@ -313,7 +310,6 @@ impl UpdateHub {
                 let result = install::install(
                     &client,
                     &release,
-                    EDITION,
                     &installation,
                     &work_dir,
                     &cancel,

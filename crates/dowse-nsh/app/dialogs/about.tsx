@@ -14,7 +14,7 @@ export function About() {
       </View>
       <Icon name="dowse" size={56} class="tint-foreground" />
       <Text class="pt-2 text-xl font-semibold">dowse</Text>
-      <Text class="text-sm text-muted-foreground">{`Version ${about.version}, nsh edition`}</Text>
+      <Text class="text-sm text-muted-foreground">{`Version ${about.version}`}</Text>
       <Text class="max-w-[300px] text-center text-sm text-muted-foreground">
         {about.description}
       </Text>

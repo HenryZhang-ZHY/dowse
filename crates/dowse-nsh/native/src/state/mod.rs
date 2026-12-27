@@ -1,7 +1,5 @@
 //! What the app knows and does, without any view. Views read these entities
 //! in their bindings and call their methods from event handlers.
-//!
-//! The modules mirror `src/ui` of the GPUI edition, minus the rendering.
 
 pub mod app;
 #[cfg(test)]

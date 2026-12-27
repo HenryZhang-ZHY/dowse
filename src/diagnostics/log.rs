@@ -1,7 +1,7 @@
 //! The app's log: every record goes to a ring buffer that the developer
 //! tools and `dowse dev logs` read, and to a log file that survives the
-//! process. Records come through the `log` facade, so GPUI's own records are
-//! caught too.
+//! process. Records come through the `log` facade, so those of the
+//! libraries are caught too.
 
 use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
@@ -31,7 +31,7 @@ pub struct LogEntry {
     /// Milliseconds since the Unix epoch.
     pub time_ms: u64,
     pub level: LogLevel,
-    /// The module that logged it, such as `dowse::ui::hub`.
+    /// The module that logged it, such as `dowse_native::state::hub`.
     pub target: String,
     pub message: String,
 }

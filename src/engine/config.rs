@@ -53,11 +53,6 @@ impl ConfigDir {
         self.root.join("update.json")
     }
 
-    /// How far the GPUI edition's invitation to try the nsh edition has got.
-    pub fn nsh_invitation_file(&self) -> PathBuf {
-        self.root.join("nsh-invitation.json")
-    }
-
     /// Where updates are downloaded and unpacked before they are installed.
     pub fn updates_dir(&self) -> PathBuf {
         self.root.join("updates")

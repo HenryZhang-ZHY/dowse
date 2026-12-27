@@ -182,7 +182,7 @@ impl DevTools {
     fn diagnostics(&self, cx: &App) -> String {
         let config = Windows::config(cx);
         let mut text = format!(
-            "dowse {} (nsh edition) on {} ({})\nsettings: {}\nlog: {}\nwindows: {}\n\n",
+            "dowse {} on {} ({})\nsettings: {}\nlog: {}\nwindows: {}\n\n",
             dowse::app::VERSION,
             std::env::consts::OS,
             std::env::consts::ARCH,

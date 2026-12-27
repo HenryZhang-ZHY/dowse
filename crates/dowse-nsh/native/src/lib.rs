@@ -1,7 +1,7 @@
-//! What dowse's nsh edition keeps in Rust: the app's state, and the views
+//! What dowse's pages stand on in Rust: the app's state, and the views
 //! drawn from more than fits on a screen. The pages are TSX
 //! (`crates/dowse-nsh/app`) and import what [`registry`] lists;
-//! `docs/nsh-edition.md` says where the line runs.
+//! `docs/development.md` says where the line runs.
 
 pub mod bridge;
 mod components;

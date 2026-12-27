@@ -14,7 +14,7 @@ name = "dowse-nsh"
 path = "src/main.rs"
 
 [dependencies]
-dowse = { path = "../..", default-features = false }
+dowse = { path = "../.." }
 dowse-native = { path = "native" }
 log = "0.4"
 # nsh's crates move together: keep them at one version.

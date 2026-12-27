@@ -51,7 +51,7 @@ fn main() -> ExitCode {
     };
     dowse::diagnostics::log::init(&ConfigDir::new(&config_root).logs_dir());
     log::info!(
-        "dowse {VERSION} (nsh edition) starting, pid {}, settings in {}",
+        "dowse {VERSION} starting, pid {}, settings in {}",
         std::process::id(),
         config_root.display()
     );

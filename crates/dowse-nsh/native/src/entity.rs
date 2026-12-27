@@ -4,8 +4,7 @@
 //! nsh's signals belong to the view that made them. Repositories, tasks and
 //! windows outlive views and call into each other, so they are entities. A
 //! binding that reads one ([`Entity::read`], [`Entity::get`]) runs again
-//! when the entity notifies. The names follow GPUI's, so the state modules
-//! stay comparable with the GPUI edition's while both exist.
+//! when the entity notifies.
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -74,10 +73,7 @@ impl App {
         self.enter(|_| ());
     }
 
-    #[allow(
-        clippy::new_ret_no_self,
-        reason = "it makes an entity, as cx.new does in GPUI"
-    )]
+    #[allow(clippy::new_ret_no_self, reason = "it makes an entity")]
     pub fn new<T: 'static>(&mut self, build: impl FnOnce(&mut Context<T>) -> T) -> Entity<T> {
         self.enter(|app| {
             let inner = Rc::new_cyclic(|weak: &Weak<Inner<T>>| {
@@ -254,9 +250,9 @@ impl<R> Future for Task<R> {
     }
 }
 
-/// What a listener is told: `None` when the entity notified, else the event
-/// it emitted.
-type Listener = Rc<dyn Fn(Option<&dyn Any>, &mut App)>;
+/// What a listener is told: an event the entity emitted.
+type Listener = Rc<dyn Fn(&dyn Any, &mut App)>;
+
 struct Inner<T: 'static> {
     value: RefCell<T>,
     /// Bindings that read the value subscribe to this.
@@ -331,7 +327,7 @@ impl<T: 'static> Entity<T> {
         })))
     }
 
-    fn tell(&self, event: Option<&dyn Any>, cx: &mut App) {
+    fn tell(&self, event: &dyn Any, cx: &mut App) {
         let listeners: Vec<Listener> = self
             .0
             .listeners
@@ -429,10 +425,9 @@ impl<T: 'static> Context<'_, T> {
         if entity.0.notified.replace(true) {
             return;
         }
-        self.app.defer(move |cx| {
+        self.app.defer(move |_| {
             entity.0.notified.set(false);
             entity.0.version.update(|version| *version += 1);
-            entity.tell(None, cx);
         });
     }
 
@@ -441,22 +436,7 @@ impl<T: 'static> Context<'_, T> {
         let Some(entity) = self.entity.upgrade() else {
             return;
         };
-        self.app
-            .defer(move |cx| entity.tell(Some(&event as &dyn Any), cx));
-    }
-
-    /// Call `f` whenever `other` notifies.
-    pub fn observe<U: 'static>(
-        &mut self,
-        other: &Entity<U>,
-        f: impl Fn(&mut T, &mut Context<T>) + 'static,
-    ) -> Subscription {
-        let this = self.weak_entity();
-        other.listen(Rc::new(move |event, cx| {
-            if event.is_none() {
-                this.update(cx, |this, cx| f(this, cx)).ok();
-            }
-        }))
+        self.app.defer(move |cx| entity.tell(&event, cx));
     }
 
     /// Call `f` with every `E` that `other` emits.
@@ -467,7 +447,7 @@ impl<T: 'static> Context<'_, T> {
     ) -> Subscription {
         let this = self.weak_entity();
         other.listen(Rc::new(move |event, cx| {
-            if let Some(event) = event.and_then(|event| event.downcast_ref::<E>()) {
+            if let Some(event) = event.downcast_ref::<E>() {
                 this.update(cx, |this, cx| f(this, event, cx)).ok();
             }
         }))
