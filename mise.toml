@@ -1,5 +1,6 @@
 [tools]
 "npm:oxfmt" = "latest"
+nsh = "latest"
 rust = "latest"
 
 [tasks."fmt:check"]
