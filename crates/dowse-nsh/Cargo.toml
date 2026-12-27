@@ -1,6 +1,6 @@
 [package]
 name = "dowse-nsh"
-version = "1.4.0"
+version = "1.4.1"
 edition = "2024"
 rust-version = "1.97"
 description = "dowse's experimental nsh edition: the same app drawn with native controls"
