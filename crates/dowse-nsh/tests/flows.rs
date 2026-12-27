@@ -110,6 +110,18 @@ fn a_search_lists_matches_and_a_press_previews_the_file() {
 }
 
 #[test]
+fn a_preview_indents_tabs_as_the_snippets_do() {
+    let repo = repo(&[("app.js", "\tneedle();\n\n\n\n\n\n\n\nfar();\n")]);
+    let mut dowse = Dowse::open(&[repo.path()]);
+    dowse.search("needle");
+    dowse.press("label:Preview app.js");
+    dowse.see("text:far();");
+    let mut lines = dowse.app.screen().texts();
+    lines.retain(|text| text.contains("needle();"));
+    assert_eq!(lines, ["    needle();", "    needle();"]);
+}
+
+#[test]
 fn words_change_colour_with_the_theme() {
     let repo = repo(&[("notes.txt", "a needle in a haystack\n")]);
     let mut dowse = Dowse::open(&[repo.path()]);

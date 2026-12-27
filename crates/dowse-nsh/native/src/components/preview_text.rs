@@ -13,6 +13,7 @@ use super::ui::*;
 use super::{Win, WindowProps, of_window};
 use crate::state::preview::Preview;
 use dowse::engine::preview::FilePreview;
+use dowse::engine::search::TAB_WIDTH;
 
 /// A file's text to show. Another search of the same text marks other
 /// matches in it, which is no reason to make the editor again.
@@ -98,6 +99,7 @@ fn text_of(win: Win, Shown { path, file, .. }: Shown) -> impl IntoElement {
         .read_only(true)
         .line_numbers(true)
         .folding(false)
+        .tab_size(TAB_WIDTH as u32)
         .font_family(SharedString::from(theme::MONO))
         .font_size(theme::MONO_SIZE)
         .decorations(move || loaded(win).map_or_else(Vec::new, |file| matches(&file)))

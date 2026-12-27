@@ -473,7 +473,8 @@ fn build_snippets(text: &str, hits: &[Hit], limits: &SearchLimits) -> Vec<Snippe
     snippets
 }
 
-const TAB_WIDTH: usize = 4;
+/// How many columns apart tab stops are, wherever code is shown.
+pub const TAB_WIDTH: usize = 4;
 const ELLIPSIS: &str = "…";
 
 /// Expand tabs and clip long lines around the first highlight, carrying the
